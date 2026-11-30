@@ -18,7 +18,7 @@ import {
 import { Session, starsFor } from '../../core/session';
 import type { LevelDef, Side } from '../../core/types';
 import { sfx, unlockAudio } from '../audio';
-import { centreCell, countdownAt, drawBlock, drawBoard, drawGate, drawPadlock, drawPlate, drawPlateRing, drawStar, fillUnion } from '../draw';
+import { centreCell, countdownAt, drawBlock, drawBoard, drawGate, drawHole, drawPadlock, drawPlate, drawPlateRing, drawStar, fillUnion } from '../draw';
 import { solveFrom } from '../hints';
 import { LEVELS, levelById, levelByIndex, nextLevel } from '../levels';
 import { COLORS, UI, hex } from '../palette';
@@ -73,6 +73,9 @@ export class PlayScene extends Phaser.Scene {
   private frame = 0;
   private views: View[] = [];
   private gatesG!: Phaser.GameObjects.Graphics;
+  /** Collapsed cracks (holes), redrawn whenever the state changes. */
+  private holesG!: Phaser.GameObjects.Graphics;
+  private shownCrumbled = 0;
   /** Countdown numbers on closing gates' badges (null for other gates). */
   private closeTexts: (Phaser.GameObjects.Text | null)[] = [];
   private hintG!: Phaser.GameObjects.Graphics;
@@ -168,7 +171,10 @@ export class PlayScene extends Phaser.Scene {
     // board
     const bg = this.add.graphics();
     bg.setPosition(this.ox, this.oy);
-    drawBoard(bg, lvl.w, lvl.h, lvl.grid, cs, this.frame, lvl.plates ?? []);
+    drawBoard(bg, lvl.w, lvl.h, lvl.grid, cs, this.frame, lvl.plates ?? [], lvl.tints ?? [], lvl.cracks ?? []);
+    this.holesG = this.add.graphics().setPosition(this.ox, this.oy).setDepth(1);
+    this.shownCrumbled = 0;
+    this.drawHoles();
     this.gatesG = this.add.graphics().setPosition(this.ox, this.oy);
     this.closeTexts = lvl.gates.map((g) => {
       if (g.close === undefined) return null;
@@ -597,6 +603,7 @@ export class PlayScene extends Phaser.Scene {
       }
     }
     this.drawGates(-1, true);
+    this.drawHoles(true);
     this.updateHud();
     if (this.session.won) {
       this.win();
@@ -614,6 +621,7 @@ export class PlayScene extends Phaser.Scene {
     this.hideToast();
     this.syncViews(true);
     this.drawGates();
+    this.drawHoles();
     this.updateHud();
   }
 
@@ -627,7 +635,58 @@ export class PlayScene extends Phaser.Scene {
     this.hideToast();
     this.syncViews(true);
     this.drawGates();
+    this.drawHoles();
     this.updateHud();
+  }
+
+  /**
+   * Draw collapsed cracks as holes. With `animate`, cracks that just gave way
+   * crumble in (debris, sound, buzz).
+   */
+  private drawHoles(animate = false) {
+    const c = this.session.c;
+    if (!c.hasCracks) return;
+    const mask = this.session.state.crumbled;
+    const fresh = mask & ~this.shownCrumbled;
+    this.shownCrumbled = mask;
+    this.holesG.clear();
+    const W = this.level.w;
+    const cs = this.cs;
+    for (let k = 0; k < c.crackCells.length; k++) {
+      if (!((mask >>> k) & 1)) continue;
+      const x = c.crackCells[k] % W;
+      const y = Math.floor(c.crackCells[k] / W);
+      drawHole(this.holesG, x, y, cs);
+      if (!(animate && (fresh >>> k) & 1)) continue;
+      // chunks of floor tumbling into the hole
+      const cx = this.ox + (x + 0.5) * cs;
+      const cy = this.oy + (y + 0.5) * cs;
+      for (let i = 0; i < 9; i++) {
+        const g = this.add.graphics().setDepth(5);
+        const s = cs * (0.1 + Math.random() * 0.12);
+        g.fillStyle(i % 3 ? UI.floorAlt : UI.floorLine, 1);
+        g.fillRect(-s / 2, -s / 2, s, s);
+        const a = Math.random() * Math.PI * 2;
+        const r = cs * (0.15 + Math.random() * 0.3);
+        g.setPosition(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+        this.tweens.add({
+          targets: g,
+          x: cx + (Math.random() - 0.5) * cs * 0.2,
+          y: cy + (Math.random() - 0.5) * cs * 0.2,
+          scale: 0.1,
+          angle: (Math.random() - 0.5) * 240,
+          alpha: 0.2,
+          duration: 380 + Math.random() * 160,
+          ease: 'Quad.easeIn',
+          onComplete: () => g.destroy(),
+        });
+      }
+    }
+    if (animate && fresh) {
+      sfx.crumble();
+      haptic.medium();
+      this.cameras.main.shake(120, 0.003);
+    }
   }
 
   /** Bring every view in line with the session state. */

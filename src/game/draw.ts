@@ -215,6 +215,8 @@ export function drawBoard(
   cs: number,
   frame: number,
   plates: [number, number][] = [],
+  tints: [number, number, number][] = [],
+  cracks: [number, number][] = [],
 ) {
   g.clear();
   const solid = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && grid[y][x] !== ' ';
@@ -268,7 +270,96 @@ export function drawBoard(
       g.lineBetween(x0 + cs * 0.2, y0 + cs * 0.48, x0 + cs * 0.8, y0 + cs * 0.48);
       g.lineBetween(x0 + cs * 0.5, y0 + cs * 0.12, x0 + cs * 0.5, y0 + cs * 0.48);
     }
+  const tintSet = new Set(tints.map(([x, y, c]) => `${x},${y},${c}`));
+  tints.forEach(([x, y, c]) => drawTint(g, x, y, c, cs, (dx, dy) => tintSet.has(`${x + dx},${y + dy},${c}`)));
+  cracks.forEach(([x, y]) => drawCrack(g, x, y, cs));
   plates.forEach(([x, y], k) => drawPlate(g, x, y, k, cs));
+}
+
+/**
+ * Tinted floor: the cell washed in its colour, a coloured kerb on edges that
+ * don't join another cell of the same tint, and the colour's glyph.
+ * `same(dx, dy)` says whether a neighbour has the same tint.
+ */
+export function drawTint(g: G, x: number, y: number, c: number, cs: number, same: (dx: number, dy: number) => boolean = () => false) {
+  const col = COLORS[c];
+  const x0 = x * cs;
+  const y0 = y * cs;
+  g.fillStyle(mix(UI.floor, col.light, 0.62), 1);
+  g.fillRect(x0, y0, cs, cs);
+  // diagonal stripes, so it reads as a marked lane rather than a block
+  g.lineStyle(Math.max(1, cs * 0.05), mix(UI.floor, col.base, 0.42), 0.55);
+  for (let k = -2; k <= 2; k++) {
+    const o = k * cs * 0.32;
+    const ax = Math.max(0, o);
+    const ay = Math.max(0, -o);
+    const len = cs - Math.abs(o);
+    if (len > 0) g.lineBetween(x0 + ax, y0 + cs - ay, x0 + ax + len, y0 + cs - ay - len);
+  }
+  const k = Math.max(2, cs * 0.075);
+  g.fillStyle(col.base, 1);
+  if (!same(0, -1)) g.fillRect(x0, y0, cs, k);
+  if (!same(0, 1)) g.fillRect(x0, y0 + cs - k, cs, k);
+  if (!same(-1, 0)) g.fillRect(x0, y0, k, cs);
+  if (!same(1, 0)) g.fillRect(x0 + cs - k, y0, k, cs);
+  drawGlyph(g, col.glyph, x0 + cs / 2, y0 + cs / 2, cs * 0.17, col.dark, 0.55);
+}
+
+/** A crack pattern from (x0,y0) cell space, seeded by the cell. */
+function crackLines(g: G, x0: number, y0: number, cs: number, seed: number, color: number, alpha: number, width: number) {
+  const rnd = seeded(seed);
+  g.lineStyle(width, color, alpha);
+  const cx = x0 + cs * (0.42 + rnd() * 0.16);
+  const cy = y0 + cs * (0.42 + rnd() * 0.16);
+  // three or four jagged arms from a centre point toward the edges
+  const arms = 3 + (rnd() < 0.5 ? 1 : 0);
+  const a0 = rnd() * Math.PI * 2;
+  for (let i = 0; i < arms; i++) {
+    const a = a0 + (i * Math.PI * 2) / arms + (rnd() - 0.5) * 0.6;
+    let px = cx;
+    let py = cy;
+    const steps = 3;
+    for (let s = 1; s <= steps; s++) {
+      const r = (cs * 0.46 * s) / steps;
+      const j = (rnd() - 0.5) * 0.7;
+      const nx = cx + Math.cos(a + j) * r;
+      const ny = cy + Math.sin(a + j) * r;
+      g.lineBetween(px, py, nx, ny);
+      px = nx;
+      py = ny;
+    }
+  }
+}
+
+/** Cracked floor (still holding). */
+export function drawCrack(g: G, x: number, y: number, cs: number) {
+  const x0 = x * cs;
+  const y0 = y * cs;
+  g.fillStyle(mix(UI.floor, UI.wallDark, 0.16), 1);
+  g.fillRect(x0 + cs * 0.04, y0 + cs * 0.04, cs * 0.92, cs * 0.92);
+  crackLines(g, x0, y0, cs, x * 37 + y * 11 + 5, UI.wallDark, 0.85, Math.max(1.5, cs * 0.045));
+  crackLines(g, x0 + cs * 0.02, y0 + cs * 0.03, cs, x * 37 + y * 11 + 5, 0xffffff, 0.35, Math.max(1, cs * 0.018));
+}
+
+/** A collapsed crack: a dark hole with a broken rim. */
+export function drawHole(g: G, x: number, y: number, cs: number) {
+  const x0 = x * cs;
+  const y0 = y * cs;
+  g.fillStyle(UI.frameDark, 1);
+  g.fillRect(x0, y0, cs, cs);
+  g.fillStyle(0x05060f, 1);
+  g.fillRoundedRect(x0 + cs * 0.1, y0 + cs * 0.14, cs * 0.8, cs * 0.76, cs * 0.18);
+  // broken floor edges around the rim
+  const rnd = seeded(x * 53 + y * 19 + 3);
+  g.fillStyle(mix(UI.floor, UI.wallDark, 0.35), 1);
+  for (let k = 0; k < 7; k++) {
+    const side = k % 4;
+    const t = 0.15 + rnd() * 0.7;
+    const s = cs * (0.06 + rnd() * 0.07);
+    const px = side === 0 ? t : side === 1 ? 1 - s / cs : side === 2 ? t : 0;
+    const py = side === 0 ? 0 : side === 1 ? t : side === 2 ? 1 - s / cs : t;
+    g.fillTriangle(x0 + px * cs, y0 + py * cs, x0 + px * cs + s, y0 + py * cs, x0 + px * cs, y0 + py * cs + s);
+  }
 }
 
 export interface GateLook {

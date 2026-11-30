@@ -115,6 +115,12 @@ export const sfx = {
   iceCrack() {
     for (let i = 0; i < 4; i++) tone(2800 + Math.random() * 2200, 0.04, { vol: 0.07, delay: i * 0.035 });
   },
+  crumble() {
+    // floor giving way: a gritty rumble and a dull drop
+    noise(0.4, { type: 'lowpass', freq: 1400, to: 300, vol: 0.32 });
+    tone(140, 0.25, { to: 55, vol: 0.3, delay: 0.05 });
+    for (let i = 0; i < 4; i++) tone(500 + Math.random() * 500, 0.04, { vol: 0.05, type: 'square', delay: 0.04 + i * 0.05 });
+  },
   iceShatter() {
     noise(0.35, { type: 'highpass', freq: 3000, vol: 0.25 });
     for (let i = 0; i < 7; i++) tone(2000 + Math.random() * 3000, 0.08, { vol: 0.06, delay: i * 0.025 });

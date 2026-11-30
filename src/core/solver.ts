@@ -15,8 +15,9 @@
  *     help (it frees cells and melts ice sooner), so if any block can leave
  *     right now, leaving is an optimal next move and the other successors are
  *     skipped. Padlocks only ever open, so they keep this safe. Disabled with
- *     shifting gates (exit order changes colours) and pressure plates (a block
- *     leaving a plate can close a door).
+ *     shifting gates (exit order changes colours), pressure plates (a block
+ *     leaving a plate can close a door) and closing gates (every exit brings
+ *     them closer to shutting).
  *     Peels are never forced: the core stays behind and may get in the way.
  *  2. A block that was just repositioned is not moved again: whatever it could
  *     reach next it could have reached in the previous drag (nothing else

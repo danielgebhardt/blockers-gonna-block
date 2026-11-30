@@ -49,6 +49,12 @@ export interface GateDef {
    * other block (not the one going out) is standing on that plate.
    */
   plate?: number;
+  /**
+   * Closing gate: open only while fewer than this many blocks have left the
+   * board (through any gate; peeling a shell does not count). Then it shuts
+   * for good.
+   */
+  close?: number;
 }
 
 /**

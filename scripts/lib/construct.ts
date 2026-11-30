@@ -27,6 +27,8 @@ export interface Spec {
   locks?: [number, number];
   /** Pressure plates (each linked to at least one gate). */
   plates?: [number, number];
+  /** Closing gates (shut for good after a number of exits). */
+  closing?: [number, number];
   /** Extra gates beyond one per colour. */
   extraGates?: [number, number];
   maxGateLen?: number;
@@ -330,6 +332,20 @@ export function decorate(rng: Rng, p: Puzzle, spec: Spec, colors: number[]) {
     const n = randInt(rng, ...spec.plates);
     for (let k = 0; k < n; k++) addPlate(rng, p);
   }
+  if (spec.closing) {
+    const n = randInt(rng, ...spec.closing);
+    for (const g of shuffle(rng, p.gates.filter((x) => x.close === undefined)).slice(0, n)) addClose(rng, p, g);
+  }
+}
+
+/**
+ * Make gate g a closing gate. It shuts after 1 .. (blocks - 1) exits, kept
+ * small: a gate that outlasts most of the level hardly matters.
+ */
+export function addClose(rng: Rng, p: Puzzle, g: GateDef): boolean {
+  const hi = Math.max(1, Math.min(4, p.blocks.length - 1));
+  g.close = randInt(rng, 1, hi);
+  return true;
 }
 
 /** Final colours of the blocks (what can open a padlock). */

@@ -132,6 +132,17 @@ export const sfx = {
     tone(open ? 220 : 180, 0.12, { to: open ? 330 : 120, vol: 0.18, type: 'square', attack: 0.01 });
     noise(0.08, { type: 'lowpass', freq: 900, vol: 0.12 });
   },
+  /** A closing gate shuts for good: a heavy shutter coming down. */
+  shut() {
+    noise(0.22, { type: 'lowpass', freq: 1400, to: 300, vol: 0.28 });
+    tone(150, 0.22, { to: 70, vol: 0.3, type: 'square', attack: 0.01 });
+    tone(90, 0.3, { vol: 0.2, delay: 0.16 });
+  },
+  /** A closing gate is down to its last exit: a warning double tick. */
+  lastCall() {
+    tone(1320, 0.05, { vol: 0.09, type: 'square' });
+    tone(1320, 0.05, { vol: 0.09, type: 'square', delay: 0.11 });
+  },
   undo() {
     tone(480, 0.09, { to: 300, vol: 0.14, type: 'triangle' });
   },

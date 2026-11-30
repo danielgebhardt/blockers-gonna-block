@@ -34,6 +34,8 @@ const specs: Spec[] = [
   { index: 0, w: 4, h: 4, colors: 3, blocks: [5, 6], shapes: { domino: 3, V3: 1 }, shifting: [1, 2], layered: [0, 1] },
   { index: 0, w: 4, h: 4, colors: 3, blocks: [5, 6], shapes: { domino: 3, V3: 1 }, locks: [1, 2], layered: [0, 1] },
   { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 6], shapes: { mono: 1, domino: 3, V3: 1 }, plates: [1, 2] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 6], shapes: { mono: 1, domino: 3, V3: 1 }, closing: [1, 2], extraGates: [0, 2] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 6], shapes: { domino: 3, V3: 1 }, closing: [1, 1], layered: [0, 1], locks: [0, 1] },
 ];
 
 describe('solver is exact', () => {

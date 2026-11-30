@@ -9,6 +9,7 @@ import {
   gateColor,
   iceLeft,
   isFinalLayer,
+  closesIn,
   keyUsed,
   reachable,
   stateKey,
@@ -242,7 +243,7 @@ export class PlayScene extends Phaser.Scene {
     } else if (v.ice) v.ice.setVisible(false);
   }
 
-  /** Locked / barred state of every gate, for change detection. */
+  /** Locked / barred / closing state of every gate, for change detection (3 chars per gate). */
   private gateStates(): string {
     const c = this.session.c;
     const s = this.session.state;
@@ -251,7 +252,10 @@ export class PlayScene extends Phaser.Scene {
       .map((_, gi) => {
         const locked = c.gateLock[gi] >= 0 && !keyUsed(c, s, c.gateLock[gi]);
         const barred = c.gatePlate[gi] >= 0 && c.occ[c.gatePlate[gi]] === 0;
-        return `${locked ? 'L' : '-'}${barred ? 'B' : '-'}`;
+        const left = closesIn(c, s, gi);
+        // closing: 'S' shut, else exits left (1-9), '-' for gates that never close
+        const close = left === Infinity ? '-' : left === 0 ? 'S' : String(Math.min(9, left));
+        return `${locked ? 'L' : '-'}${barred ? 'B' : '-'}${close}`;
       })
       .join('');
   }
@@ -262,9 +266,11 @@ export class PlayScene extends Phaser.Scene {
     const s = this.session.state;
     const st = this.gateStates();
     if (sound && this.lastGates && st !== this.lastGates) {
-      for (let i = 0; i < st.length; i += 2) {
+      for (let i = 0; i < st.length; i += 3) {
         if (this.lastGates[i] === 'L' && st[i] === '-') sfx.unlock();
         if (this.lastGates[i + 1] !== st[i + 1]) sfx.plate(st[i + 1] === '-');
+        if (this.lastGates[i + 2] !== 'S' && st[i + 2] === 'S') sfx.shut();
+        else if (this.lastGates[i + 2] !== st[i + 2] && st[i + 2] === '1') sfx.lastCall();
       }
     }
     this.lastGates = st;
@@ -275,8 +281,10 @@ export class PlayScene extends Phaser.Scene {
         {
           ...g,
           current: s.exits % g.colors.length,
-          locked: st[gi * 2] === 'L',
-          barred: st[gi * 2 + 1] === 'B',
+          locked: st[gi * 3] === 'L',
+          barred: st[gi * 3 + 1] === 'B',
+          shut: st[gi * 3 + 2] === 'S',
+          left: Math.max(0, closesIn(this.session.c, s, gi)),
         },
         this.level.w,
         this.level.h,
@@ -676,7 +684,7 @@ export class PlayScene extends Phaser.Scene {
   }
 
   /**
-   * Dead ends only exist with shifting gates or pressure plates: otherwise
+   * Dead ends only exist with shifting gates, pressure plates or closing gates: otherwise
    * every reposition can be walked back, exits only free space, melt ice and
    * open padlocks, and a peel's landing spot is reachable from where the block
    * started, so a solvable level stays solvable whatever you do.

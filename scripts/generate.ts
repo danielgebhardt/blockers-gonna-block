@@ -92,6 +92,7 @@ export function violations(slot: Slot, c: Candidate): string[] {
   if (need(ob.gates.filter((g) => g.colors.length > 1).length, slot.spec.shifting)) v.push('missing shifting');
   if (need(ob.gates.filter((g) => g.lock !== undefined).length, slot.spec.locks)) v.push('missing locks');
   if (need(ob.plates?.length ?? 0, slot.spec.plates)) v.push('missing plates');
+  if (need(ob.gates.filter((g) => g.close !== undefined).length, slot.spec.closing)) v.push('missing closing');
   const walls = ob.grid.join('').split('#').length - 1;
   const voids = ob.grid.join('').split(' ').length - 1;
   if (need(walls, slot.spec.walls) || need(voids, slot.spec.voids)) v.push('missing walls/voids');

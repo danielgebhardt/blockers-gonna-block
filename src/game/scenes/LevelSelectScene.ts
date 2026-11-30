@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { SETS, levelId, levelNumber } from '../../core/sets';
-import { drawBlock, drawIcon, drawPadlock, drawPlate, drawStar } from '../draw';
-import { levelById } from '../levels';
+import { drawBlock, drawCountdown, drawIcon, drawPadlock, drawPlate, drawStar } from '../draw';
+import { LEVELS, levelById, levelsInSet } from '../levels';
 import { COLORS, UI } from '../palette';
 import { SET_GATE, clearedCount, isSetOpen, isUnlocked, save, setStars, totalStars } from '../save';
 import { type Layout, background, button, layout, text } from '../ui';
@@ -22,6 +22,16 @@ function emblem(g: Phaser.GameObjects.Graphics, set: number, cs: number) {
   }
   if (set === 8) {
     drawPlate(g, 0, 0, 0, cs * 1.1);
+    return;
+  }
+  if (set === 9) {
+    // a gate with its countdown: two exits left
+    const col = COLORS[2];
+    g.fillStyle(col.dark, 1);
+    g.fillRoundedRect(cs * 0.02, cs * 0.08, cs * 0.96, cs * 0.42, { tl: cs * 0.18, tr: cs * 0.18, bl: 0, br: 0 });
+    g.fillStyle(col.base, 1);
+    g.fillRoundedRect(cs * 0.08, cs * 0.13, cs * 0.84, cs * 0.33, { tl: cs * 0.14, tr: cs * 0.14, bl: 0, br: 0 });
+    drawCountdown(g, cs * 0.5, cs * 0.82, 2, cs * 1.7, true);
     return;
   }
   drawBlock(g, looks[set - 1], cs);
@@ -83,13 +93,15 @@ export class LevelSelectScene extends Phaser.Scene {
 
   private overview(L: Layout) {
     const u = L.u;
-    const total = SETS.reduce((a, s) => a + s.size, 0);
+    // only sets that have shipped levels (a new set can be laid out before its levels exist)
+    const total = LEVELS.length;
     let y = this.header(L, 'Levels', () => this.scene.start('menu'), `★ ${totalStars()}/${total * 3}`) + 12 * u;
     const pad = 16 * u;
     const cardW = L.w - pad * 2;
     const cardH = 96 * u;
     SETS.forEach((set, k) => {
       const s = k + 1;
+      if (!levelsInSet(s).length) return;
       const open = isSetOpen(s);
       const x0 = L.x + pad;
       const g = this.add.graphics();

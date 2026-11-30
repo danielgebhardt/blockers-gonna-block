@@ -14,6 +14,7 @@ import {
   randomGate,
   randomShape,
   shuffle,
+  addClose,
   addLock,
   addPlate,
   finalColors,
@@ -253,8 +254,24 @@ const ops: [Op, number][] = [
       if (spec.shifting && spec.shifting[1] > 0) choices.push('shift');
       if (spec.locks && spec.locks[1] > 0) choices.push('lock');
       if (spec.plates && spec.plates[1] > 0) choices.push('plate');
+      if (spec.closing && spec.closing[1] > 0) choices.push('close', 'close');
       if (!choices.length) return null;
       const what = pick(rng, choices);
+      if (what === 'close') {
+        const n = p.gates.filter((g) => g.close !== undefined).length;
+        const g = pick(rng, p.gates);
+        const hi = Math.max(1, p.blocks.length - 1);
+        if (g.close !== undefined) {
+          const r = rng();
+          if (r < 0.65) g.close += rng() < 0.5 ? -1 : 1;
+          else if (n > spec.closing![0]) delete g.close;
+          else return null;
+          if (g.close !== undefined && (g.close < 1 || g.close > hi)) return null;
+        } else {
+          if (n >= spec.closing![1] || !addClose(rng, p, g)) return null;
+        }
+        return p;
+      }
       if (what === 'lock') {
         const n = p.gates.filter((g) => g.lock !== undefined).length;
         const g = pick(rng, p.gates);

@@ -8,6 +8,7 @@
  *  - shifting gate          -> stuck on its first colour
  *  - padlock                -> removed
  *  - pressure plate         -> removed (its gates always open)
+ *  - closing gate           -> never closes
  *  - layered block          -> replaced by a plain block of its core colour,
  *                              and (separately) of its shell colour
  *
@@ -22,7 +23,7 @@ import type { Puzzle } from './types';
 
 export interface Obstacle {
   name: string;
-  kind: 'wall' | 'axis' | 'ice' | 'layer' | 'shift' | 'lock' | 'plate';
+  kind: 'wall' | 'axis' | 'ice' | 'layer' | 'shift' | 'lock' | 'plate' | 'close';
   variants: Puzzle[];
 }
 
@@ -96,6 +97,11 @@ export function listObstacles(p: Puzzle): Obstacle[] {
       const v = clonePuzzle(p);
       delete v.gates[i].lock;
       obs.push({ name: `lock#${i}`, kind: 'lock', variants: [v] });
+    }
+    if (g.close !== undefined) {
+      const v = clonePuzzle(p);
+      delete v.gates[i].close;
+      obs.push({ name: `close#${i}`, kind: 'close', variants: [v] });
     }
   });
   (p.plates ?? []).forEach((_, k) => {

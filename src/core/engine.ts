@@ -20,6 +20,7 @@
  *  - A layered block leaving through its shell colour loses the shell and
  *    stays where it is (touching the gate), now showing its core colour.
  *  - Shifting gates advance one colour every time a block leaves the board.
+ *  - A closing gate shuts for good once its count of blocks has left the board.
  *  - Clear every block to win.
  */
 import type { Axis, BlockDef, GateDef, Move, Puzzle, Side } from './types';
@@ -63,13 +64,17 @@ export interface Compiled {
   gateLock: Int8Array;
   /** Per gate: cell index of its pressure plate, or -1. */
   gatePlate: Int16Array;
+  /** Per gate: exits after which it shuts for good, or -1. */
+  gateClose: Int8Array;
   /** Final (core) colour of each block, for padlocks. */
   finalColor: Int8Array;
   hasLocks: boolean;
   hasPlates: boolean;
+  hasClosing: boolean;
   /**
    * Whether taking a block off the board can ever hurt (shifting gates change
-   * colour; leaving a plate can close a door). Disables the solver's
+   * colour; leaving a plate can close a door; a closing gate shuts after
+   * enough exits). Disables the solver's
    * forced-exit pruning and enables the in-game dead-end check.
    */
   nonMonotone: boolean;
@@ -235,10 +240,18 @@ export function compile(p: Puzzle): Compiled {
         return pl[1] * w + pl[0];
       }),
     ),
+    gateClose: Int8Array.from(
+      p.gates.map((g) => {
+        if (g.close === undefined) return -1;
+        if (!Number.isInteger(g.close) || g.close < 1 || g.close > 99) throw new Error('bad closing count');
+        return g.close;
+      }),
+    ),
     finalColor: Int8Array.from(blocks.map((b) => b.colors[b.colors.length - 1])),
     hasLocks: p.gates.some((g) => g.lock !== undefined),
     hasPlates: p.gates.some((g) => g.plate !== undefined),
-    nonMonotone: p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined),
+    hasClosing: p.gates.some((g) => g.close !== undefined),
+    nonMonotone: p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined || g.close !== undefined),
     layered: blocks.some((b) => b.colors.length > 1),
     group,
     hasSymmetry,
@@ -350,11 +363,20 @@ export function keyUsed(c: Compiled, s: State, color: number): boolean {
   return false;
 }
 
+/** Has closing gate g shut for good? (false for gates that never close) */
+export const gateShut = (c: Compiled, s: State, g: number) => c.gateClose[g] >= 0 && s.exits >= c.gateClose[g];
+
+/** Exits left before closing gate g shuts (Infinity for gates that never close). */
+export const closesIn = (c: Compiled, s: State, g: number) =>
+  c.gateClose[g] < 0 ? Infinity : Math.max(0, c.gateClose[g] - s.exits);
+
 /**
- * Is gate g open for block `mover` (padlock and pressure plate)? Needs c.occ.
- * Pass mover = -1 to ask whether anything at all holds the plate (display).
+ * Is gate g open for block `mover` (closing count, padlock and pressure
+ * plate)? Needs c.occ. Pass mover = -1 to ask whether anything at all holds
+ * the plate (display).
  */
 export function gateOpen(c: Compiled, s: State, g: number, mover: number): boolean {
+  if (gateShut(c, s, g)) return false;
   const lock = c.gateLock[g];
   if (lock >= 0 && !keyUsed(c, s, lock)) return false;
   const plate = c.gatePlate[g];
@@ -463,7 +485,7 @@ export function checkMove(c: Compiled, s: State, m: IMove): string | null {
   if (!opts || !opts.some((o) => o.gate === m.g)) return 'cannot exit through that gate from there';
   const o = opts.find((o) => o.gate === m.g)!;
   if (gateColor(c, s, m.g) !== blockColor(c, s, m.b)) return 'gate colour does not match';
-  if (!gateOpen(c, s, m.g, m.b)) return 'gate is locked or barred';
+  if (!gateOpen(c, s, m.g, m.b)) return gateShut(c, s, m.g) ? 'gate has closed' : 'gate is locked or barred';
   for (const ci of o.sweep) if (c.occ[ci] !== 0 && c.occ[ci] !== m.b + 1) return 'exit path blocked';
   return null;
 }
@@ -564,7 +586,8 @@ export function dragPath(c: Compiled, s: State, i: number, to: number): number[]
 /**
  * Relaxed clearability: can every block leave using exits only, if gates
  * accepted any colour of their cycle at any time, pressure plates were always
- * held, and a block counted as gone (and opened padlocks) as soon as it could
+ * held, closing gates never closed, and a block counted as gone (and opened
+ * padlocks) as soon as it could
  * leave/peel? This over-approximates what exit-only play
  * can achieve, so `false` proves at least one reposition is still needed.
  * Leaves c.occ in an undefined state.

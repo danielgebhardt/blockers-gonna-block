@@ -6,7 +6,6 @@ import { COLORS, UI, mix } from '../palette';
 import { setHaptics } from '../platform';
 import { isUnlocked, persist, save, totalStars } from '../save';
 import { type Layout, background, button, layout, text } from '../ui';
-import { SETS, TOTAL_LEVELS } from '../../core/sets';
 import { FAMILY_SAMPLES } from './samples';
 
 export class MenuScene extends Phaser.Scene {
@@ -53,7 +52,7 @@ export class MenuScene extends Phaser.Scene {
 
     y += 8 * u;
     const stars = totalStars();
-    text(this, cx, y, `★ ${stars} / ${TOTAL_LEVELS * 3}`, 18 * u, UI.accent);
+    text(this, cx, y, `★ ${stars} / ${LEVELS.length * 3}`, 18 * u, UI.accent);
     y += 40 * u;
 
     const bw = Math.min(L.w * 0.7, 300 * u);
@@ -94,7 +93,7 @@ export class MenuScene extends Phaser.Scene {
       hap.redraw({ icon: sv.haptics ? 'buzz' : 'nobuzz' });
     });
 
-    text(this, cx, L.y + L.h - 14 * u, `${SETS.length} sets · ${LEVELS.length} levels · v${__APP_VERSION__}`, 12 * u, UI.textDim, {
+    text(this, cx, L.y + L.h - 14 * u, `${new Set(LEVELS.map((l) => l.set)).size} sets · ${LEVELS.length} levels · v${__APP_VERSION__}`, 12 * u, UI.textDim, {
       bold: false,
     });
     this.input.once('pointerdown', () => unlockAudio());

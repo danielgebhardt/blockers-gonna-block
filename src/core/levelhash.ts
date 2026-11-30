@@ -15,6 +15,7 @@ export function levelHash(l: Puzzle & Partial<Pick<LevelDef, 'par'>>): string {
       colors: g.colors,
       ...(g.lock !== undefined ? { lock: g.lock } : {}),
       ...(g.plate !== undefined ? { plate: g.plate } : {}),
+      ...(g.close !== undefined ? { close: g.close } : {}),
     })),
     ...(l.plates?.length ? { plates: l.plates } : {}),
     par: l.par ?? null,

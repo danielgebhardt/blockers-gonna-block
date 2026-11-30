@@ -283,6 +283,51 @@ export interface GateLook {
   /** Pressure plate index, and whether the gate is barred right now. */
   plate?: number;
   barred?: boolean;
+  /** Closing gate: exits left before it shuts, and whether it has shut. */
+  close?: number;
+  left?: number;
+  shut?: boolean;
+}
+
+/**
+ * Closing-gate countdown: a dark pill of tally pips, one per exit left before
+ * the gate shuts (amber when only one is left). Centred at (cx, cy); `along`
+ * lays the pips out horizontally (N/S gates) or vertically (E/W gates).
+ */
+export function drawCountdown(g: G, cx: number, cy: number, left: number, cs: number, along: boolean) {
+  const n = Math.max(1, left);
+  const pw = cs * 0.06; // pip thickness
+  const pl = cs * 0.2; // pip length
+  const gap = cs * 0.13;
+  const span = gap * (n - 1);
+  const padA = cs * 0.1;
+  const padB = cs * 0.07;
+  g.fillStyle(0x000000, 0.45);
+  if (along) g.fillRoundedRect(cx - span / 2 - pw / 2 - padA, cy - pl / 2 - padB, span + pw + padA * 2, pl + padB * 2, cs * 0.08);
+  else g.fillRoundedRect(cx - pl / 2 - padB, cy - span / 2 - pw / 2 - padA, pl + padB * 2, span + pw + padA * 2, cs * 0.08);
+  const col = left <= 1 ? UI.accent : 0xd9dcef;
+  for (let i = 0; i < n; i++) {
+    const t = -span / 2 + i * gap;
+    g.fillStyle(col, left <= 0 ? 0.25 : 1);
+    if (along) g.fillRoundedRect(cx + t - pw / 2, cy - pl / 2, pw, pl, pw / 2);
+    else g.fillRoundedRect(cx - pl / 2, cy + t - pw / 2, pl, pw, pw / 2);
+  }
+}
+
+/**
+ * A shut closing gate: a slatted shutter over it, slats parallel to the board
+ * edge (pressure-plate bars run across it), with the gate colour faintly showing.
+ */
+export function drawShutter(g: G, x: number, y: number, gw: number, gh: number, horiz: boolean, cs: number, radii?: object) {
+  g.fillStyle(0x2a2d3e, 0.9);
+  g.fillRoundedRect(x, y, gw, gh, (radii as never) ?? cs * 0.08);
+  const n = 3;
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.5) / n;
+    g.fillStyle(0x8f93aa, 1);
+    if (horiz) g.fillRect(x + cs * 0.06, y + gh * t - cs * 0.022, gw - cs * 0.12, cs * 0.044);
+    else g.fillRect(x + gw * t - cs * 0.022, y + cs * 0.06, cs * 0.044, gh - cs * 0.12);
+  }
 }
 
 /** A padlock in a block colour (with its glyph), centred at (cx, cy), height ~s. */
@@ -459,6 +504,20 @@ export function drawGate(g: G, gt: GateLook, w: number, h: number, cs: number, f
     g.fillStyle(0x000000, 0.35);
     g.fillRoundedRect(px - pr * (1.6 + 1.3 * (n - 1)), py - pr * 1.6, pr * (3.2 + 2.6 * (n - 1)), pr * 3.2, pr * 1.6);
     drawPlateDots(g, px, py, gt.plate, pr, 0xd9dcef);
+  }
+  // closing gate: a shutter once it has shut, else the countdown beyond the frame
+  if (gt.close !== undefined) {
+    if (gt.shut) drawShutter(g, x, y, gw, gh, horiz, cs, radii);
+    else {
+      // further out if the plate dots or the shifting dots already sit there
+      const out = depth + cs * (gt.plate !== undefined || gt.colors.length > 1 ? 0.5 : 0.2);
+      let px: number, py: number;
+      if (gt.side === 'N') [px, py] = [mx, -out];
+      else if (gt.side === 'S') [px, py] = [mx, h * cs + out];
+      else if (gt.side === 'W') [px, py] = [-out, my];
+      else [px, py] = [w * cs + out, my];
+      drawCountdown(g, px, py, gt.left ?? gt.close, cs, horiz);
+    }
   }
   // cycle indicator for shifting gates: dots beyond the frame
   if (gt.colors.length > 1) {

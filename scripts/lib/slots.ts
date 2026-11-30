@@ -1,8 +1,8 @@
 /**
- * The 160 level slots: board size, what may appear, and how hard it must be.
+ * The level slots: board size, what may appear, and how hard it must be.
  *
  * Sets: Basics (10), then 30 each of Stonework, One Way, Deep Freeze, Layers,
- * Shifting Gates. Positions 1-5 of each set are the first release (frozen).
+ * Shifting Gates, Lock & Key, Pressure Plates, Closing Time. Positions 1-5 of each set are the first release (frozen).
  * Later positions come in waves of five that ramp like the first five, with a
  * small bump per wave, and increasingly mix in obstacles from earlier sets.
  */
@@ -75,6 +75,11 @@ const NAMES: Record<string, string[]> = {
     'Heavy Step', 'Weigh Station', 'Spring Loaded', 'Stand Guard', 'Sentry', 'Airlock', 'Elevator',
     'Drawbridge', 'Floodgate', 'Sluice', 'Canal Lock', 'Toggle', 'Circuit', 'Dead Man’s Switch',
     'Standby', 'Changing of the Guard', 'Last One Out'],
+  close: ['Last Orders', 'Final Call', 'Shutters', 'Curfew', 'Lights Out',
+    'Last Train', 'Countdown', 'Deadline', 'Now or Never', 'Sunset', 'Last Chance', 'Boarding Call',
+    'Gate Closing', 'Time’s Up', 'Rush Hour', 'Happy Hour', 'Early Closing', 'Half Day', 'Sold Out',
+    'Final Whistle', 'Bell Lap', 'Photo Finish', 'Buzzer Beater', 'Lock-In', 'Night Bus', 'Graveyard Shift',
+    'Last Waltz', 'Fire Sale', 'Stop the Clock', 'Kicking-Out Time'],
 };
 
 const TIPS: Record<string, string> = {
@@ -86,6 +91,7 @@ const TIPS: Record<string, string> = {
   shift: 'Shifting gates change colour every time a block leaves. The dots show the order of colours.',
   locks: 'A padlocked gate stays shut until a block of the padlock’s colour has left the box. Peeling a shell doesn’t count: the key is a block’s core colour.',
   plates: 'A barred gate opens only while another block is parked on its pressure plate (the dots match). The block going out can’t hold the door for itself.',
+  close: 'Closing gates shut for good once enough blocks have left the box, through any gate. The ticks show how many more can leave before it shuts. Get the right blocks out before the doors close.',
 };
 
 const SHAPES_ALL = { mono: 1, domino: 3, I3: 2, V3: 2, O4: 1.2, L4: 1.2, T4: 1, S4: 0.6, I4: 0.4 };
@@ -96,6 +102,13 @@ const SHAPE_PALETTES: Record<string, number>[] = [
   { domino: 3, I3: 3, I4: 2, L4: 1, V3: 1 }, // long pieces
   { mono: 1, domino: 2, V3: 3, L4: 2, T4: 2, S4: 1 }, // bendy
 ];
+
+/**
+ * 0-based sets whose gates make exits non-monotone (shifting, plates, closing):
+ * no forced-exit pruning, so their boards stay small and their late waves keep
+ * the base reposition minimum.
+ */
+const SMALL = [5, 7, 8];
 
 /** Base targets by position within a wave (0..4); `set` is 0-based. */
 function targets(pos: number, set: number, keyAt: Targets['keyAt'], wave = 0): Targets {
@@ -108,11 +121,11 @@ function targets(pos: number, set: number, keyAt: Targets['keyAt'], wave = 0): T
     maxSetup: [4, 5, 6, 7, 8][pos] + Math.floor(bump / 2),
     // shifting-gate boards stay small (exact search without forced exits), so
     // their late waves keep the base reposition minimum
-    minRepos: [3, 4, 5, 5, 6][pos] + (set >= 2 ? 1 : 0) + (set === 5 || set === 7 ? 0 : Math.floor(bump / 2)),
+    minRepos: [3, 4, 5, 5, 6][pos] + (set >= 2 ? 1 : 0) + (SMALL.includes(set) ? 0 : Math.floor(bump / 2)),
     minSetup: [2, 2, 3, 3, 4][pos],
     maxLook: [0.45, 0.32, 0.22, 0.14, 0.08][pos] - Math.min(set, 5) * 0.01,
     maxEager: [0.15, 0.1, 0.06, 0.04, 0.02][pos],
-    maxParFirst: [6, 6, 5, 5, 4][pos] + ((set === 5 || set === 7) && wave > 0 ? 1 : 0),
+    maxParFirst: [6, 6, 5, 5, 4][pos] + (SMALL.includes(set) && wave > 0 ? 1 : 0),
     keyAt,
   };
 }
@@ -175,6 +188,7 @@ const SIZES: [number, number][][] = [
   [[5, 6], [5, 7], [6, 6], [6, 7]], // shifting: keep the exact search tractable
   [[5, 7], [6, 6], [6, 7], [6, 8], [7, 7]], // locks: monotone, search stays fast
   [[5, 6], [5, 7], [6, 6], [6, 7]], // plates: no forced exits, like shifting
+  [[5, 6], [5, 7], [6, 6], [6, 7]], // closing: no forced exits either
 ];
 
 /** The obstacle each set introduces, as a spec fragment. */
@@ -199,6 +213,9 @@ function ownObstacle(set: number, wave: number, rng: () => number): Partial<Spec
       return { locks: [1 + (w >> 2), 2 + (w >> 1)] };
     case 8:
       return { plates: [1, 1 + (w >> 2)] };
+    case 9:
+      // a spare gate of some colour gives a slower way round a gate that has shut
+      return { closing: [1, w >= 1 ? 2 : 1], extraGates: [0, 1] };
   }
   return {};
 }
@@ -231,7 +248,7 @@ function newSpec(set: number, pos: number): SpecBody {
   const k = Math.min(sizes.length - 1, Math.max(0, Math.round((p / 4) * (sizes.length - 1) + (rng() - 0.5) * 2)));
   const [w, h] = sizes[k];
   const area = w * h;
-  const lo = Math.round(area / (set === 6 || set === 8 ? 5.2 : 4.6));
+  const lo = Math.round(area / (set === 6 || set === 8 || set === 9 ? 5.2 : 4.6));
   const colors = Math.min(set >= 5 ? 4 : 5, 3 + (area >= 36 ? 1 : 0) + (area >= 49 ? 1 : 0));
   return {
     w,
@@ -268,7 +285,7 @@ export const SLOTS: Slot[] = SETS.flatMap((setDef, si) => {
       pos <= 5 && si < FIRST.length ? FIRST[si][pos - 1] : (SPEC_OVERRIDES[levelId(set, pos)] ?? newSpec(set, pos));
     const keyAt =
       pos <= 5 && si < FIRST.length ? (['early', 'any', 'late', 'any', 'late'] as const)[pos - 1] : KEYS[(pos + set) % 3];
-    const heavy = set >= 5 || !!body.layered || !!body.shifting || !!body.plates;
+    const heavy = set >= 5 || !!body.layered || !!body.shifting || !!body.plates || !!body.closing;
     return {
       id,
       index,
@@ -279,7 +296,7 @@ export const SLOTS: Slot[] = SETS.flatMap((setDef, si) => {
       spec: { index, ...body },
       targets: targets((pos - 1) % 5, si, keyAt, wave),
       climbs: 4,
-      iters: set === 6 || set === 8 ? 300 : heavy ? 380 : 450,
+      iters: set === 6 || set === 8 || set === 9 ? 300 : heavy ? 380 : 450,
     };
   });
 });

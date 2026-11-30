@@ -220,3 +220,61 @@ describe('padlocks and pressure plates', () => {
     expect(solve(self).solvable).toBe(false);
   });
 });
+
+describe('closing gates', () => {
+  const ONE2: [number, number][] = [[0, 0]];
+  // red and blue monos; red's gate lets one block out in total, then shuts
+  const base: Puzzle = {
+    w: 3,
+    h: 2,
+    grid: ['...', '...'],
+    blocks: [
+      { cells: ONE2, x: 0, y: 0, colors: [0] },
+      { cells: ONE2, x: 0, y: 1, colors: [1] },
+    ],
+    gates: [
+      { side: 'E', start: 0, len: 1, colors: [0], close: 1 },
+      { side: 'E', start: 1, len: 1, colors: [1] },
+    ],
+  };
+
+  it('a closing gate shuts for good once its count of blocks has left (through any gate)', () => {
+    const c = compile(base);
+    expect(c.nonMonotone).toBe(true);
+    // red must go first: it can use its own gate as the one exit it allows
+    const r = solve(c);
+    expect(r.solvable).toBe(true);
+    expect(r.moves.length).toBe(2);
+    expect(r.moves[0].b).toBe(0);
+    // blue first shuts red's gate: dead end
+    let s = initialState(c);
+    s = applyMove(c, s, fromMove(c, { b: 1, x: 2, y: 1, g: 1 }));
+    expect(checkMove(c, s, fromMove(c, { b: 0, x: 2, y: 0, g: 0 }))).toBe('gate has closed');
+    expect(solve(c, s).solvable).toBe(false);
+  });
+
+  it('peeling a shell does not count towards closing', () => {
+    // a shell peel (blue shell over red core) at the east edge, then red out through the closing gate
+    const p: Puzzle = {
+      ...base,
+      blocks: [{ cells: ONE2, x: 0, y: 0, colors: [1, 0] }],
+      gates: [
+        { side: 'E', start: 0, len: 1, colors: [0], close: 1 },
+        { side: 'N', start: 0, len: 3, colors: [1] },
+      ],
+    };
+    const c = compile(p);
+    const r = solve(c);
+    expect(r.moves.length).toBe(2);
+    expect(isWon(replay(c, r.moves))).toBe(true);
+  });
+
+  it('without the closing count the level is easier (audit neutralises it)', () => {
+    const p: Puzzle = JSON.parse(JSON.stringify(base));
+    delete p.gates[0].close;
+    let s = initialState(compile(p));
+    const c = compile(p);
+    s = applyMove(c, s, fromMove(c, { b: 1, x: 2, y: 1, g: 1 }));
+    expect(solve(c, s).solvable).toBe(true);
+  });
+});

@@ -38,6 +38,8 @@ Read `README.md` for the rules, layout and level pipeline.
 | 161–190 | Lock & Key | padlock opens once a block of that FINAL colour has left |
 | 191–220 | Pressure Plates | barred gate opens only while ANOTHER block stands on its plate |
 | 221–250 | Closing Time | gate shuts for good once `close` blocks have left (any gate; peels don't count) |
+| 251–280 | Colour Coded | tinted floor (`tints` [x,y,colour]): only blocks of that outer colour may move onto it (a just-peeled core may step off) |
+| 281–310 | Cracking Up | cracked floor (`cracks` [x,y]): collapses into a hole once a block RESTING on it moves off or leaves; passing over mid-drag is safe |
 
 - **Stars:** 3 at or under par, 2 within par + 20% (minimum +2), otherwise 1. Using undo costs 1 star and using a hint costs 1 star, with a minimum of 1.
 - **Unlocking:** a set opens after 5 clears in the previous set. Within a set, levels open 2 ahead of the furthest one cleared.
@@ -46,6 +48,9 @@ Read `README.md` for the rules, layout and level pipeline.
 ## Key code
 - `src/core/engine.ts`: compile, moves, exits.
   - `gateOpen()` checks closing (`gateShut`), padlocks and plates.
+  - `State.crumbled` is a bitmask of collapsed cracks; `fillOccupancy` marks them `HOLE` (-1), so every fit check treats them as blocked. `crumbleAfter()` applies collapses; the solver Zobrist-hashes each crack bit.
+  - Tints are checked in `reachable`, `dragPath` and exit sweeps against the block's current outer colour.
+  - `mayDeadEnd` (non-monotone gates, tints or cracks) turns on the in-game stuck warning. Tints and cracks keep forced-exit pruning (still sound).
   - `nonMonotone` (shifting, plate or closing gates) disables the solver's forced-exit pruning and enables the in-game dead-end check.
   - `relaxedClear()` is the heuristic.
 - `src/core/solver.ts`: exact A* (Zobrist hashing, lazy refinement, pathmax, "same block twice" pruning). It's cross-checked against brute force in `tests/solver.test.ts`.
@@ -82,4 +87,4 @@ The cloud container restarts every 1–2 hours. Candidates persist in `scripts/o
 
 ## Rules for future work
 - **Never change a frozen level.** Names and tips may change, since they aren't hashed.
-- **Append new sets after Closing Time** in `src/core/sets.ts`, so existing numbering and saves are untouched.
+- **Append new sets after Cracking Up** in `src/core/sets.ts`, so existing numbering and saves are untouched.

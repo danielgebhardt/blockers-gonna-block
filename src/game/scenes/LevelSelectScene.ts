@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { SETS, levelId, levelNumber } from '../../core/sets';
-import { drawBlock, drawCountdown, drawIcon, drawPadlock, drawPlate, drawStar } from '../draw';
+import { drawBlock, drawCountdownBadge, drawIcon, drawPadlock, drawPlate, drawStar } from '../draw';
 import { LEVELS, levelById, levelsInSet } from '../levels';
 import { COLORS, UI } from '../palette';
 import { SET_GATE, clearedCount, isSetOpen, isUnlocked, save, setStars, totalStars } from '../save';
@@ -31,7 +31,7 @@ function emblem(g: Phaser.GameObjects.Graphics, set: number, cs: number) {
     g.fillRoundedRect(cs * 0.02, cs * 0.08, cs * 0.96, cs * 0.42, { tl: cs * 0.18, tr: cs * 0.18, bl: 0, br: 0 });
     g.fillStyle(col.base, 1);
     g.fillRoundedRect(cs * 0.08, cs * 0.13, cs * 0.84, cs * 0.33, { tl: cs * 0.14, tr: cs * 0.14, bl: 0, br: 0 });
-    drawCountdown(g, cs * 0.5, cs * 0.82, 2, cs * 1.7, true);
+    drawCountdownBadge(g, cs * 0.5, cs * 0.86, cs * 1.4, 2, true);
     return;
   }
   drawBlock(g, looks[set - 1], cs);

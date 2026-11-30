@@ -290,43 +290,58 @@ export interface GateLook {
 }
 
 /**
- * Closing-gate countdown: a dark pill of tally pips, one per exit left before
- * the gate shuts (amber when only one is left). Centred at (cx, cy); `along`
- * lays the pips out horizontally (N/S gates) or vertically (E/W gates).
+ * Where a closing gate's countdown badge sits (board-local), beyond the frame,
+ * centred on the gate. Further out if plate dots or shifting dots sit there.
  */
-export function drawCountdown(g: G, cx: number, cy: number, left: number, cs: number, along: boolean) {
-  const n = Math.max(1, left);
-  const pw = cs * 0.06; // pip thickness
-  const pl = cs * 0.2; // pip length
-  const gap = cs * 0.13;
-  const span = gap * (n - 1);
-  const padA = cs * 0.1;
-  const padB = cs * 0.07;
-  g.fillStyle(0x000000, 0.45);
-  if (along) g.fillRoundedRect(cx - span / 2 - pw / 2 - padA, cy - pl / 2 - padB, span + pw + padA * 2, pl + padB * 2, cs * 0.08);
-  else g.fillRoundedRect(cx - pl / 2 - padB, cy - span / 2 - pw / 2 - padA, pl + padB * 2, span + pw + padA * 2, cs * 0.08);
-  const col = left <= 1 ? UI.accent : 0xd9dcef;
-  for (let i = 0; i < n; i++) {
-    const t = -span / 2 + i * gap;
-    g.fillStyle(col, left <= 0 ? 0.25 : 1);
-    if (along) g.fillRoundedRect(cx + t - pw / 2, cy - pl / 2, pw, pl, pw / 2);
-    else g.fillRoundedRect(cx - pl / 2, cy + t - pw / 2, pl, pw, pw / 2);
+export function countdownAt(gt: GateLook, w: number, h: number, cs: number, frame: number): [number, number] {
+  const out = frame * 1.02 + cs * (gt.plate !== undefined || gt.colors.length > 1 ? 0.62 : 0.34);
+  const mid = (gt.start + gt.len / 2) * cs;
+  if (gt.side === 'N') return [mid, -out];
+  if (gt.side === 'S') return [mid, h * cs + out];
+  if (gt.side === 'W') return [-out, mid];
+  return [w * cs + out, mid];
+}
+
+/** Radius of the countdown badge. */
+export const countdownR = (cs: number) => cs * 0.25;
+
+/**
+ * Closing-gate countdown badge: a dark disc with a ring (amber when only one
+ * exit is left). The number is drawn on top by the scene. With `ticks` the
+ * badge shows that many tally marks instead (for icons without text).
+ */
+export function drawCountdownBadge(g: G, cx: number, cy: number, cs: number, left: number, ticks = false) {
+  const r = countdownR(cs);
+  g.fillStyle(0x000000, 0.4);
+  g.fillCircle(cx, cy + r * 0.14, r * 1.06);
+  g.fillStyle(0x1d2033, 1);
+  g.fillCircle(cx, cy, r);
+  g.lineStyle(Math.max(1.5, cs * 0.04), left <= 1 ? UI.accent : 0xd9dcef, 1);
+  g.strokeCircle(cx, cy, r * 0.9);
+  if (ticks) {
+    const n = Math.max(1, left);
+    const gap = r * 0.42;
+    g.fillStyle(left <= 1 ? UI.accent : 0xf4f1ea, 1);
+    for (let i = 0; i < n; i++) g.fillRoundedRect(cx + (i - (n - 1) / 2) * gap - r * 0.09, cy - r * 0.38, r * 0.18, r * 0.76, r * 0.09);
   }
 }
 
 /**
- * A shut closing gate: a slatted shutter over it, slats parallel to the board
- * edge (pressure-plate bars run across it), with the gate colour faintly showing.
+ * A shut closing gate: a steel roller shutter over it, grooves parallel to the
+ * board edge (unlike the pressure plate's bars, which leave the gate showing).
  */
 export function drawShutter(g: G, x: number, y: number, gw: number, gh: number, horiz: boolean, cs: number, radii?: object) {
-  g.fillStyle(0x2a2d3e, 0.9);
-  g.fillRoundedRect(x, y, gw, gh, (radii as never) ?? cs * 0.08);
-  const n = 3;
-  for (let i = 0; i < n; i++) {
-    const t = (i + 0.5) / n;
-    g.fillStyle(0x8f93aa, 1);
-    if (horiz) g.fillRect(x + cs * 0.06, y + gh * t - cs * 0.022, gw - cs * 0.12, cs * 0.044);
-    else g.fillRect(x + gw * t - cs * 0.022, y + cs * 0.06, cs * 0.044, gh - cs * 0.12);
+  const rad = (radii as never) ?? cs * 0.08;
+  g.fillStyle(0x4a4e66, 1);
+  g.fillRoundedRect(x, y, gw, gh, rad);
+  g.fillStyle(0x8a8ea6, 1);
+  g.fillRoundedRect(x + cs * 0.03, y + cs * 0.03, gw - cs * 0.06, gh - cs * 0.06, rad);
+  const n = 4;
+  g.fillStyle(0x5a5e76, 1);
+  for (let i = 1; i < n; i++) {
+    const t = i / n;
+    if (horiz) g.fillRect(x + cs * 0.03, y + gh * t - cs * 0.015, gw - cs * 0.06, cs * 0.03);
+    else g.fillRect(x + gw * t - cs * 0.015, y + cs * 0.03, cs * 0.03, gh - cs * 0.06);
   }
 }
 
@@ -505,18 +520,12 @@ export function drawGate(g: G, gt: GateLook, w: number, h: number, cs: number, f
     g.fillRoundedRect(px - pr * (1.6 + 1.3 * (n - 1)), py - pr * 1.6, pr * (3.2 + 2.6 * (n - 1)), pr * 3.2, pr * 1.6);
     drawPlateDots(g, px, py, gt.plate, pr, 0xd9dcef);
   }
-  // closing gate: a shutter once it has shut, else the countdown beyond the frame
+  // closing gate: a shutter once it has shut, else the countdown badge beyond the frame
   if (gt.close !== undefined) {
     if (gt.shut) drawShutter(g, x, y, gw, gh, horiz, cs, radii);
     else {
-      // further out if the plate dots or the shifting dots already sit there
-      const out = depth + cs * (gt.plate !== undefined || gt.colors.length > 1 ? 0.5 : 0.2);
-      let px: number, py: number;
-      if (gt.side === 'N') [px, py] = [mx, -out];
-      else if (gt.side === 'S') [px, py] = [mx, h * cs + out];
-      else if (gt.side === 'W') [px, py] = [-out, my];
-      else [px, py] = [w * cs + out, my];
-      drawCountdown(g, px, py, gt.left ?? gt.close, cs, horiz);
+      const [px, py] = countdownAt(gt, w, h, cs, frame);
+      drawCountdownBadge(g, px, py, cs, gt.left ?? gt.close);
     }
   }
   // cycle indicator for shifting gates: dots beyond the frame

@@ -17,10 +17,10 @@ import {
 import { Session, starsFor } from '../../core/session';
 import type { LevelDef, Side } from '../../core/types';
 import { sfx, unlockAudio } from '../audio';
-import { centreCell, drawBlock, drawBoard, drawGate, drawPadlock, drawPlate, drawPlateRing, drawStar, fillUnion } from '../draw';
+import { centreCell, countdownAt, drawBlock, drawBoard, drawGate, drawPadlock, drawPlate, drawPlateRing, drawStar, fillUnion } from '../draw';
 import { solveFrom } from '../hints';
 import { LEVELS, levelById, levelByIndex, nextLevel } from '../levels';
-import { COLORS, UI } from '../palette';
+import { COLORS, UI, hex } from '../palette';
 import { haptic } from '../platform';
 import { persist, recordClear, save } from '../save';
 import { SETS } from '../../core/sets';
@@ -72,6 +72,8 @@ export class PlayScene extends Phaser.Scene {
   private frame = 0;
   private views: View[] = [];
   private gatesG!: Phaser.GameObjects.Graphics;
+  /** Countdown numbers on closing gates' badges (null for other gates). */
+  private closeTexts: (Phaser.GameObjects.Text | null)[] = [];
   private hintG!: Phaser.GameObjects.Graphics;
   private movesText!: Phaser.GameObjects.Text;
   private parText!: Phaser.GameObjects.Text;
@@ -137,7 +139,8 @@ export class PlayScene extends Phaser.Scene {
     const bottomH = 92 * u;
     const top = L.y + headerH + infoH;
     const availH = L.h - headerH - infoH - bottomH;
-    const marg = 1.9; // frame + shifting-gate dots, in cells
+    // frame + shifting-gate dots, in cells; closing gates' countdown badges sit a little further out
+    const marg = 1.9 + (lvl.gates.some((g) => g.close !== undefined) ? 0.4 : 0);
     this.cs = Math.floor(Math.min(L.w / (lvl.w + marg), availH / (lvl.h + marg), 92 * u));
     const cs = this.cs;
     this.frame = cs * 0.48;
@@ -166,6 +169,11 @@ export class PlayScene extends Phaser.Scene {
     bg.setPosition(this.ox, this.oy);
     drawBoard(bg, lvl.w, lvl.h, lvl.grid, cs, this.frame, lvl.plates ?? []);
     this.gatesG = this.add.graphics().setPosition(this.ox, this.oy);
+    this.closeTexts = lvl.gates.map((g) => {
+      if (g.close === undefined) return null;
+      const [px, py] = countdownAt({ ...g, current: 0 }, lvl.w, lvl.h, cs, this.frame);
+      return text(this, this.ox + px, this.oy + py, String(g.close), cs * 0.3, UI.text);
+    });
     this.hintG = this.add.graphics().setPosition(this.ox, this.oy).setDepth(30);
     // plate rings above resting blocks (depth 10), below a dragged block (20)
     if (lvl.plates?.length) {
@@ -275,6 +283,11 @@ export class PlayScene extends Phaser.Scene {
     }
     this.lastGates = st;
     this.gatesG.clear();
+    this.closeTexts.forEach((t, gi) => {
+      if (!t) return;
+      const left = closesIn(this.session.c, s, gi);
+      t.setText(String(left)).setVisible(left > 0).setColor(hex(left <= 1 ? UI.accent : UI.text));
+    });
     this.level.gates.forEach((g, gi) => {
       drawGate(
         this.gatesG,

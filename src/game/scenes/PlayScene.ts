@@ -33,6 +33,16 @@ interface View {
   layer: number;
   iceShown: number;
   alive: boolean;
+  /**
+   * The block's current position / scale tween. A block has at most one of each:
+   * starting a new one removes the old, so an older tween (e.g. a bump that
+   * yoyos back to a mid-slide position) can never finish last and leave the
+   * block drawn between cells.
+   */
+  pos: Phaser.Tweens.Tween | null;
+  scl: Phaser.Tweens.Tween | null;
+  /** Date.now() when the current slide ends (a new tween isn't "playing" until the next frame). */
+  posEnd: number;
 }
 
 interface Drag {
@@ -168,7 +178,7 @@ export class PlayScene extends Phaser.Scene {
       const g = this.add.graphics();
       const c = this.add.container(0, 0, [g]).setDepth(10);
       g.setPosition((-b.bw * cs) / 2, (-b.bh * cs) / 2);
-      const v: View = { c, g, ice: null, anchor: -1, layer: -1, iceShown: -1, alive: true };
+      const v: View = { c, g, ice: null, anchor: -1, layer: -1, iceShown: -1, alive: true, pos: null, scl: null, posEnd: 0 };
       this.views.push(v);
       this.placeView(i, this.session.state.pos[i]);
       this.redrawView(i);
@@ -339,7 +349,7 @@ export class PlayScene extends Phaser.Scene {
     const v = this.views[i];
     v.c.setDepth(20);
     this.tweens.killTweensOf(v.c);
-    this.tweens.add({ targets: v.c, scale: 1.06, duration: 90, ease: 'Quad.easeOut' });
+    this.scaleTo(v, 1.06, 90);
     sfx.pick();
     haptic.light();
     this.clearHint();
@@ -386,7 +396,7 @@ export class PlayScene extends Phaser.Scene {
     if (moved) {
       haptic.tick();
       const [x, y] = this.anchorCentre(d.i, d.cur);
-      this.tweens.add({ targets: v.c, x, y, duration: 55, ease: 'Quad.easeOut' });
+      this.slideTo(v, x, y, 55);
       v.anchor = d.cur;
     }
     // exit: keep pulling outward through a matching gate
@@ -407,12 +417,21 @@ export class PlayScene extends Phaser.Scene {
     const rx = tx - cx;
     const ry = ty - cy;
     const now = this.time.now;
-    if (!moved && Math.max(Math.abs(rx), Math.abs(ry)) > 0.75 && now - d.lastBump > 350) {
+    // (not while the block is still sliding: the bump must start and end on its cell)
+    if (!moved && Math.max(Math.abs(rx), Math.abs(ry)) > 0.75 && now - d.lastBump > 350 && Date.now() >= v.posEnd) {
       d.lastBump = now;
       const [x, y] = this.anchorCentre(d.i, d.cur);
       const k = this.cs * 0.06;
       const n = Math.hypot(rx, ry);
-      this.tweens.add({ targets: v.c, x: x + (rx / n) * k, y: y + (ry / n) * k, duration: 60, yoyo: true, ease: 'Quad.easeOut' });
+      v.pos?.remove();
+      v.pos = this.tweens.add({
+        targets: v.c,
+        x: { from: x, to: x + (rx / n) * k },
+        y: { from: y, to: y + (ry / n) * k },
+        duration: 60,
+        yoyo: true,
+        ease: 'Quad.easeOut',
+      });
       sfx.bump();
     }
   }
@@ -424,11 +443,26 @@ export class PlayScene extends Phaser.Scene {
     const v = this.views[d.i];
     v.c.setDepth(10);
     const [x, y] = this.anchorCentre(d.i, d.cur);
-    this.tweens.add({ targets: v.c, x, y, scale: 1, duration: 90, ease: 'Quad.easeOut' });
+    // settle exactly on the cell, replacing any slide or bump still running
+    this.slideTo(v, x, y, 90, () => v.c.setPosition(x, y));
+    this.scaleTo(v, 1, 90, () => v.c.setScale(1));
     if (d.cur === d.start) return;
     this.session.play({ b: d.i, a: d.cur, g: -1 });
     sfx.drop();
     this.afterMove();
+  }
+
+  /** Slide a block, replacing its previous position tween. */
+  private slideTo(v: View, x: number, y: number, duration: number, onComplete?: () => void) {
+    v.pos?.remove();
+    v.pos = this.tweens.add({ targets: v.c, x, y, duration, ease: 'Quad.easeOut', onComplete });
+    v.posEnd = Date.now() + duration;
+  }
+
+  /** Scale a block, replacing its previous scale tween. */
+  private scaleTo(v: View, scale: number, duration: number, onComplete?: () => void) {
+    v.scl?.remove();
+    v.scl = this.tweens.add({ targets: v.c, scale, duration, ease: 'Quad.easeOut', onComplete });
   }
 
   private frozenFeedback(i: number) {

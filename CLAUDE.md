@@ -37,6 +37,7 @@ Read `README.md` for the rules, layout and level pipeline.
 | 131–160 | Shifting Gates | gate colour cycles on each exit |
 | 161–190 | Lock & Key | padlock opens once a block of that FINAL colour has left |
 | 191–220 | Pressure Plates | barred gate opens only while ANOTHER block stands on its plate |
+| 221–250 | Closing Time | gate shuts for good once `close` blocks have left (any gate; peels don't count) |
 
 - **Stars:** 3 at or under par, 2 within par + 20% (minimum +2), otherwise 1. Using undo costs 1 star and using a hint costs 1 star, with a minimum of 1.
 - **Unlocking:** a set opens after 5 clears in the previous set. Within a set, levels open 2 ahead of the furthest one cleared.
@@ -44,8 +45,8 @@ Read `README.md` for the rules, layout and level pipeline.
 
 ## Key code
 - `src/core/engine.ts`: compile, moves, exits.
-  - `gateOpen()` checks padlocks and plates.
-  - `nonMonotone` (shifting gates or plates) disables the solver's forced-exit pruning and enables the in-game dead-end check.
+  - `gateOpen()` checks closing (`gateShut`), padlocks and plates.
+  - `nonMonotone` (shifting, plate or closing gates) disables the solver's forced-exit pruning and enables the in-game dead-end check.
   - `relaxedClear()` is the heuristic.
 - `src/core/solver.ts`: exact A* (Zobrist hashing, lazy refinement, pathmax, "same block twice" pruning). It's cross-checked against brute force in `tests/solver.test.ts`.
 - `src/core/audit.ts`: every obstacle must change par when neutralised. A shell must cost more than its own peel.
@@ -58,7 +59,7 @@ Read `README.md` for the rules, layout and level pipeline.
 - `src/game/debug.ts`: on-device diagnostics panel (DOM, not Phaser): loop, tweens, dragged block, page events, captured errors. Open with `?debug` or 5 quick taps in the top-left corner below the status bar; tap the panel to close; never persisted. It found the iOS `navigator.vibrate` bug.
 - `scripts/generate.ts` takes `--only '<id regex>' --climbs N --resume --select-only`. Helpers live in `scripts/lib/{slots,construct,mutate,climb,evaluate,finish,worker}.ts`.
   - `finish.ts` strips decorative obstacles and re-evaluates the level.
-  - `slots.ts` has `SPEC_OVERRIDES` for `shift-20` and `plates-25`.
+  - `slots.ts` has `SPEC_OVERRIDES` for `shift-20`, `plates-25`, `close-08` and `close-09`.
 - `scripts/freeze.ts '<regex>'` pins level hashes in `src/levels/levels.lock.json`.
 - `scripts/repair.ts` strips decorative obstacles from existing candidates.
 - `e2e/play.ts <numbers> [--shots a,b]`: Playwright at Pixel 7 size with real CDP touch drags. It asserts that each level clears in exactly par.
@@ -74,11 +75,11 @@ Read `README.md` for the rules, layout and level pipeline.
 The cloud container restarts every 1–2 hours. Candidates persist in `scripts/out/` (gitignored), so resume with `--resume`. Check progress every 15 minutes rather than waiting hours.
 
 ## State
-- All 220 levels are generated, frozen and shipped, and 905 tests pass.
+- All 250 levels are generated, frozen and shipped, and 1031 tests pass.
 - Level 150 (`shift-20`) ships as a documented near miss of its targets.
-- The generator doesn't target dead-end "traps", so the Shifting Gates and Pressure Plates sets test move order more than traps. Adding a trap target is a possible next improvement.
+- The generator doesn't target dead-end "traps", so the Shifting Gates, Pressure Plates and Closing Time sets test move order more than traps. Adding a trap target is a possible next improvement.
 - All automated testing has been in Chromium at Pixel 7 size. The iOS build is only compile-checked in CI; it's tested on the user's devices. The user plays on a real phone and gives feedback.
 
 ## Rules for future work
 - **Never change a frozen level.** Names and tips may change, since they aren't hashed.
-- **Append new sets after Pressure Plates** in `src/core/sets.ts`, so existing numbering and saves are untouched.
+- **Append new sets after Closing Time** in `src/core/sets.ts`, so existing numbering and saves are untouched.

@@ -17,7 +17,7 @@ An original sliding-block puzzle for Android and iOS. Drag coloured blocks aroun
 - Clear every block. There is no timer. Par is the shortest possible solution, proven by an exact solver.
 - Stars: 3 for at most par moves, 2 for par + 20% (at least +2), otherwise 1. Using undo costs a star, and so does using a hint (each counts once per attempt). You always get at least 1 star.
 
-220 levels in eight sets. Each set opens once you've cleared 5 levels of the set before it; inside a set, levels open two ahead of the furthest one you've cleared. Later waves of each set mix in the obstacles from earlier sets.
+250 levels in nine sets. Each set opens once you've cleared 5 levels of the set before it; inside a set, levels open two ahead of the furthest one you've cleared. Later waves of each set mix in the obstacles from earlier sets.
 
 | Levels | Set | New obstacle |
 |---|---|---|
@@ -29,6 +29,7 @@ An original sliding-block puzzle for Android and iOS. Drag coloured blocks aroun
 | 131–160 | Shifting Gates | gates change colour every time a block leaves |
 | 161–190 | Lock & Key | a padlocked gate stays shut until a block of the padlock's colour (its core colour) has left |
 | 191–220 | Pressure Plates | a barred gate opens only while *another* block stands on its plate (matching dots) |
+| 221–250 | Closing Time | a gate's badge counts the exits it has left; once that many blocks have left the board (through any gate) it shuts for good |
 
 Levels have permanent ids (`stone-07`), so progress is saved per level and survives new levels being added.
 

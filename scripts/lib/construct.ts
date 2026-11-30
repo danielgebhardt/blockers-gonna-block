@@ -29,6 +29,10 @@ export interface Spec {
   plates?: [number, number];
   /** Closing gates (shut for good after a number of exits). */
   closing?: [number, number];
+  /** Tinted floor cells (only blocks of that colour may enter). */
+  tints?: [number, number];
+  /** Cracked floor cells (collapse once a resting block moves off). */
+  cracks?: [number, number];
   /** Extra gates beyond one per colour. */
   extraGates?: [number, number];
   maxGateLen?: number;
@@ -283,7 +287,7 @@ export function construct(rng: Rng, spec: Spec, sparse = false): Puzzle {
     if (p.blocks.length < (sparse ? 4 : spec.blocks[0])) continue;
     decorate(rng, p, spec, colors);
     normalisePlatesLocks(p);
-    if (!staticOk(p)) continue;
+    if (!staticOk(p) || !tintsOk(p)) continue;
     try {
       compile(p);
     } catch {
@@ -336,6 +340,84 @@ export function decorate(rng: Rng, p: Puzzle, spec: Spec, colors: number[]) {
     const n = randInt(rng, ...spec.closing);
     for (const g of shuffle(rng, p.gates.filter((x) => x.close === undefined)).slice(0, n)) addClose(rng, p, g);
   }
+  if (spec.tints) {
+    const n = randInt(rng, ...spec.tints);
+    for (let t = 0; t < 20 && (p.tints?.length ?? 0) < n; t++) addTint(rng, p, n - (p.tints?.length ?? 0));
+  }
+  if (spec.cracks) {
+    const n = randInt(rng, ...spec.cracks);
+    for (let t = 0; t < 20 && (p.cracks?.length ?? 0) < n; t++) addCrack(rng, p);
+  }
+}
+
+const key = (x: number, y: number) => `${x},${y}`;
+
+/** Outer colour of the block covering each cell. */
+function outerAt(p: Puzzle): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const b of p.blocks) for (const [dx, dy] of b.cells) m.set(key(b.x + dx, b.y + dy), b.colors[0]);
+  return m;
+}
+
+/** Can cell (x, y) take a tint of `col` (floor, not cracked or tinted, no block of another colour on it)? */
+export function tintable(p: Puzzle, x: number, y: number, col: number, under = outerAt(p)): boolean {
+  if (x < 0 || y < 0 || x >= p.w || y >= p.h || p.grid[y][x] !== '.') return false;
+  if (p.tints?.some(([a, b]) => a === x && b === y)) return false;
+  if (p.cracks?.some(([a, b]) => a === x && b === y)) return false;
+  const o = under.get(key(x, y));
+  return o === undefined || o === col;
+}
+
+/**
+ * Tint a short strip (1..max(1, room) cells, at most 3) of floor in a colour
+ * some gate uses.
+ */
+export function addTint(rng: Rng, p: Puzzle, room = 3): boolean {
+  const cols = [...new Set(p.gates.flatMap((g) => g.colors))];
+  if (!cols.length) return false;
+  const col = pick(rng, cols);
+  const under = outerAt(p);
+  for (let t = 0; t < 30; t++) {
+    let x = randInt(rng, 0, p.w - 1);
+    let y = randInt(rng, 0, p.h - 1);
+    if (!tintable(p, x, y, col, under)) continue;
+    const len = randInt(rng, 1, Math.max(1, Math.min(3, room)));
+    const [dx, dy] = rng() < 0.5 ? [1, 0] : [0, 1];
+    p.tints = [...(p.tints ?? []), [x, y, col]];
+    for (let k = 1; k < len; k++) {
+      x += dx;
+      y += dy;
+      if (!tintable(p, x, y, col, under)) break;
+      p.tints.push([x, y, col]);
+    }
+    return true;
+  }
+  return false;
+}
+
+/** Crack a random floor cell (not tinted, not a plate). Blocks may stand on it. */
+export function addCrack(rng: Rng, p: Puzzle): boolean {
+  for (let t = 0; t < 30; t++) {
+    const x = randInt(rng, 0, p.w - 1);
+    const y = randInt(rng, 0, p.h - 1);
+    if (p.grid[y][x] !== '.') continue;
+    if (p.cracks?.some(([a, b]) => a === x && b === y)) continue;
+    if (p.tints?.some(([a, b]) => a === x && b === y)) continue;
+    if (p.plates?.some(([a, b]) => a === x && b === y)) continue;
+    p.cracks = [...(p.cracks ?? []), [x, y]];
+    return true;
+  }
+  return false;
+}
+
+/** No block starts on floor tinted another colour. */
+export function tintsOk(p: Puzzle): boolean {
+  if (!p.tints?.length) return true;
+  const under = outerAt(p);
+  return p.tints.every(([x, y, c]) => {
+    const o = under.get(key(x, y));
+    return o === undefined || o === c;
+  });
 }
 
 /**
@@ -397,6 +479,27 @@ export function normalisePlatesLocks(p: Puzzle): Puzzle {
     }
     p.plates = keep.map((k) => p.plates![k]);
     if (!p.plates.length) delete p.plates;
+  }
+  // tints and cracks only on floor, one per cell; no crack on a tint or a plate
+  if (p.tints) {
+    const seen = new Set<string>();
+    p.tints = p.tints.filter(([x, y]) => {
+      const k = key(x, y);
+      if (seen.has(k) || p.grid[y]?.[x] !== '.') return false;
+      seen.add(k);
+      return true;
+    });
+    if (!p.tints.length) delete p.tints;
+  }
+  if (p.cracks) {
+    const bad = new Set([...(p.tints ?? []), ...(p.plates ?? [])].map(([x, y]) => key(x, y)));
+    p.cracks = p.cracks.filter(([x, y]) => {
+      const k = key(x, y);
+      if (bad.has(k) || p.grid[y]?.[x] !== '.') return false;
+      bad.add(k);
+      return true;
+    });
+    if (!p.cracks.length) delete p.cracks;
   }
   return p;
 }

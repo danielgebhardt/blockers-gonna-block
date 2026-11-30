@@ -2,7 +2,7 @@
  * The level slots: board size, what may appear, and how hard it must be.
  *
  * Sets: Basics (10), then 30 each of Stonework, One Way, Deep Freeze, Layers,
- * Shifting Gates, Lock & Key, Pressure Plates, Closing Time. Positions 1-5 of each set are the first release (frozen).
+ * Shifting Gates, Lock & Key, Pressure Plates, Closing Time, Colour Coded, Cracking Up. Positions 1-5 of each set are the first release (frozen).
  * Later positions come in waves of five that ramp like the first five, with a
  * small bump per wave, and increasingly mix in obstacles from earlier sets.
  */
@@ -80,6 +80,16 @@ const NAMES: Record<string, string[]> = {
     'Gate Closing', 'Time’s Up', 'Rush Hour', 'Happy Hour', 'Early Closing', 'Half Day', 'Sold Out',
     'Final Whistle', 'Bell Lap', 'Photo Finish', 'Buzzer Beater', 'Lock-In', 'Night Bus', 'Graveyard Shift',
     'Last Waltz', 'Fire Sale', 'Stop the Clock', 'Kicking-Out Time'],
+  tint: ['Members Only', 'Dress Code', 'Red Carpet', 'Bus Lane', 'Guest List',
+    'Stained Glass', 'Paint by Numbers', 'VIP Lane', 'Private Road', 'Staff Only', 'Mosaic', 'Patchwork',
+    'Colour Wheel', 'Spectrum', 'Palette', 'Swatch', 'Primary Colours', 'Fast Lane', 'Tartan', 'Harlequin',
+    'Checkpoint', 'Velvet Rope', 'Turf War', 'Home Ground', 'Colour Guard', 'True Colours', 'Pick a Lane',
+    'Tie-Dye', 'In the Pink', 'Colour Coded'],
+  crack: ['Hairline', 'Eggshells', 'Fault Line', 'Sinkhole', 'Cave-In',
+    'Rotten Boards', 'Rope Bridge', 'Stepping Stones', 'Crumble', 'Landslide', 'Quicksand', 'Pothole',
+    'Brittle', 'Fragile', 'Rickety', 'Collapse', 'Mind the Gap', 'Weak Spot', 'Tightrope', 'Floorboards',
+    'Earthquake', 'Aftershock', 'Rubble Run', 'Burnt Bridges', 'One Way Ticket', 'No Going Back',
+    'Point of No Return', 'Shaky Ground', 'Tread Lightly', 'Rock Bottom'],
 };
 
 const TIPS: Record<string, string> = {
@@ -91,6 +101,8 @@ const TIPS: Record<string, string> = {
   shift: 'Shifting gates change colour every time a block leaves. The dots show the order of colours.',
   locks: 'A padlocked gate stays shut until a block of the padlock’s colour has left the box. Peeling a shell doesn’t count: the key is a block’s core colour.',
   plates: 'A barred gate opens only while another block is parked on its pressure plate (the dots match). The block going out can’t hold the door for itself.',
+  tint: 'Tinted floor only lets blocks of its own colour onto it. Every other block has to go round, but a block of that colour can park there out of the way.',
+  crack: 'Cracked floor holds a block that stops on it, but once that block moves off (or leaves the box from there) the floor gives way and leaves a hole for good. Sliding straight across without stopping is safe.',
   close: 'Closing gates shut for good once enough blocks have left the box, through any gate. The ticks show how many more can leave before it shuts. Get the right blocks out before the doors close.',
 };
 
@@ -189,6 +201,8 @@ const SIZES: [number, number][][] = [
   [[5, 7], [6, 6], [6, 7], [6, 8], [7, 7]], // locks: monotone, search stays fast
   [[5, 6], [5, 7], [6, 6], [6, 7]], // plates: no forced exits, like shifting
   [[5, 6], [5, 7], [6, 6], [6, 7]], // closing: no forced exits either
+  [[5, 7], [6, 6], [6, 7], [6, 8], [7, 7]], // tints: static, search stays fast
+  [[5, 7], [6, 6], [6, 7], [6, 8], [7, 7]], // cracks: forced exits stay sound
 ];
 
 /** The obstacle each set introduces, as a spec fragment. */
@@ -216,6 +230,10 @@ function ownObstacle(set: number, wave: number, rng: () => number): Partial<Spec
     case 9:
       // a spare gate of some colour gives a slower way round a gate that has shut
       return { closing: [1, w >= 1 ? 2 : 1], extraGates: [0, 1] };
+    case 10:
+      return { tints: [2 + (w >> 1), 4 + w] };
+    case 11:
+      return { cracks: [2 + (w >> 1), 4 + w] };
   }
   return {};
 }
@@ -223,7 +241,7 @@ function ownObstacle(set: number, wave: number, rng: () => number): Partial<Spec
 /** Earlier sets' obstacles mixed in (each must still matter: the audit checks). */
 function mixes(set: number, wave: number, rng: () => number): Partial<SpecBody> {
   // shifting gates (6) are never mixed in: they make the exact search too slow
-  const pool = [2, 3, 4, 5, 7].filter((s) => s < set);
+  const pool = [2, 3, 4, 5, 7, 10].filter((s) => s < set);
   if (!pool.length || wave === 0) return {};
   const chance = [0, 0.45, 0.65, 0.75, 0.85, 0.9][Math.min(wave, 5)];
   let n = rng() < chance ? 1 : 0;
@@ -235,6 +253,7 @@ function mixes(set: number, wave: number, rng: () => number): Partial<SpecBody> 
     if (s === 4) out.ice = [1, 2];
     if (s === 5) out.layered = [1, 2];
     if (s === 7) out.locks = [1, 1];
+    if (s === 10) out.tints = [1, 3];
   }
   return out;
 }
@@ -288,7 +307,7 @@ export const SLOTS: Slot[] = SETS.flatMap((setDef, si) => {
       pos <= 5 && si < FIRST.length ? FIRST[si][pos - 1] : (SPEC_OVERRIDES[levelId(set, pos)] ?? newSpec(set, pos));
     const keyAt =
       pos <= 5 && si < FIRST.length ? (['early', 'any', 'late', 'any', 'late'] as const)[pos - 1] : KEYS[(pos + set) % 3];
-    const heavy = set >= 5 || !!body.layered || !!body.shifting || !!body.plates || !!body.closing;
+    const heavy = set >= 5 || !!body.layered || !!body.shifting || !!body.plates || !!body.closing || !!body.tints || !!body.cracks;
     return {
       id,
       index,

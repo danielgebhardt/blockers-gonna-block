@@ -21,6 +21,9 @@
  *    stays where it is (touching the gate), now showing its core colour.
  *  - Shifting gates advance one colour every time a block leaves the board.
  *  - A closing gate shuts for good once its count of blocks has left the board.
+ *  - Tinted floor only lets blocks of its colour onto it.
+ *  - A cracked floor cell collapses into a hole once a block that was resting
+ *    on it moves off or leaves (passing over it mid-drag is safe).
  *  - Clear every block to win.
  */
 import type { Axis, BlockDef, GateDef, Move, Puzzle, Side } from './types';
@@ -68,9 +71,22 @@ export interface Compiled {
   gateClose: Int8Array;
   /** Final (core) colour of each block, for padlocks. */
   finalColor: Int8Array;
+  /** Per cell: tint colour, or -1. */
+  tint: Int8Array;
+  /** Per cell: crack bit index (into State.crumbled), or -1. */
+  crack: Int8Array;
+  /** Cell index of each crack bit. */
+  crackCells: Int16Array;
   hasLocks: boolean;
   hasPlates: boolean;
   hasClosing: boolean;
+  hasTints: boolean;
+  hasCracks: boolean;
+  /**
+   * Whether a solvable position can become unsolvable (non-monotone gates,
+   * tinted floor after a peel, cracked floor). Enables the in-game dead-end check.
+   */
+  mayDeadEnd: boolean;
   /**
    * Whether taking a block off the board can ever hurt (shifting gates change
    * colour; leaving a plate can close a door; a closing gate shuts after
@@ -96,6 +112,8 @@ export interface State {
   layer: Uint8Array;
   /** Blocks that have left the board. */
   exits: number;
+  /** Bitmask of cracked cells that have collapsed (bit k = Compiled.crackCells[k]). */
+  crumbled: number;
 }
 
 /** Internal move: anchor index, gate (-1 = plain reposition). */
@@ -208,6 +226,31 @@ export function compile(p: Puzzle): Compiled {
     };
   });
 
+  const tint = new Int8Array(size).fill(-1);
+  for (const [x, y, col] of p.tints ?? []) {
+    if (!floor(x, y)) throw new Error('tint off the floor');
+    if (!Number.isInteger(col) || col < 0 || col > 9) throw new Error('bad tint colour');
+    tint[y * w + x] = col;
+  }
+  const crack = new Int8Array(size).fill(-1);
+  const crackCells = Int16Array.from((p.cracks ?? []).map(([x, y]) => y * w + x));
+  if (crackCells.length > 30) throw new Error('too many cracks');
+  (p.cracks ?? []).forEach(([x, y], k) => {
+    if (!floor(x, y)) throw new Error('crack off the floor');
+    const ci = y * w + x;
+    if (crack[ci] >= 0) throw new Error('duplicate crack');
+    if (tint[ci] >= 0) throw new Error('crack on tinted floor');
+    crack[ci] = k;
+  });
+  for (const [x, y] of p.plates ?? []) if (crack[y * w + x] >= 0) throw new Error('plate on a crack');
+  blocks.forEach((b) => {
+    const cells = b.cellsAt[b.start]!;
+    for (let k = 0; k < cells.length; k++) {
+      const t = tint[cells[k]];
+      if (t >= 0 && t !== b.colors[0]) throw new Error('block starts on floor of another colour');
+    }
+  });
+
   // Identical blocks are interchangeable: the solver canonicalises them.
   const sig = blocks.map((b) =>
     JSON.stringify([b.def.cells, b.colors, b.axis, b.ice]),
@@ -248,10 +291,19 @@ export function compile(p: Puzzle): Compiled {
       }),
     ),
     finalColor: Int8Array.from(blocks.map((b) => b.colors[b.colors.length - 1])),
+    tint,
+    crack,
+    crackCells,
     hasLocks: p.gates.some((g) => g.lock !== undefined),
     hasPlates: p.gates.some((g) => g.plate !== undefined),
     hasClosing: p.gates.some((g) => g.close !== undefined),
+    hasTints: (p.tints?.length ?? 0) > 0,
+    hasCracks: crackCells.length > 0,
     nonMonotone: p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined || g.close !== undefined),
+    mayDeadEnd:
+      p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined || g.close !== undefined) ||
+      crackCells.length > 0 ||
+      (p.tints?.length ?? 0) > 0,
     layered: blocks.some((b) => b.colors.length > 1),
     group,
     hasSymmetry,
@@ -267,13 +319,14 @@ export function initialState(c: Compiled): State {
     pos: new Int16Array(c.blocks.length),
     layer: new Uint8Array(c.blocks.length),
     exits: 0,
+    crumbled: 0,
   };
   c.blocks.forEach((b, i) => (s.pos[i] = b.start));
   return s;
 }
 
 export function cloneState(s: State): State {
-  return { pos: s.pos.slice(), layer: s.layer.slice(), exits: s.exits };
+  return { pos: s.pos.slice(), layer: s.layer.slice(), exits: s.exits, crumbled: s.crumbled };
 }
 
 export const isWon = (s: State) => s.pos.every((p) => p < 0);
@@ -290,10 +343,35 @@ export const iceLeft = (c: Compiled, s: State, i: number) => Math.max(0, c.block
 
 export const canMove = (c: Compiled, s: State, i: number) => s.pos[i] >= 0 && c.blocks[i].ice <= s.exits;
 
-/** Fill c.occ with block ids (+1) for the given state. */
+/** Occupancy value of a collapsed crack (a hole): blocks everything, belongs to no block. */
+export const HOLE = -1;
+
+/** Has cracked cell `cell` collapsed? */
+export const isHole = (c: Compiled, s: State, cell: number) => c.crack[cell] >= 0 && ((s.crumbled >>> c.crack[cell]) & 1) === 1;
+
+/**
+ * Crumbled mask after block i moves from anchor `from` to anchor `to`
+ * (-1 = left the board): cracked cells it rested on and no longer covers collapse.
+ */
+export function crumbleAfter(c: Compiled, i: number, from: number, to: number, mask: number): number {
+  if (!c.hasCracks || from === to) return mask;
+  const b = c.blocks[i];
+  const old = b.cellsAt[from]!;
+  const now = to >= 0 ? b.cellsAt[to]! : null;
+  for (let k = 0; k < old.length; k++) {
+    const bit = c.crack[old[k]];
+    if (bit < 0) continue;
+    if (now && now.includes(old[k])) continue;
+    mask |= 1 << bit;
+  }
+  return mask;
+}
+
+/** Fill c.occ with block ids (+1), and HOLE for collapsed cracks, for the given state. */
 export function fillOccupancy(c: Compiled, s: State): Int16Array {
   const occ = c.occ;
   occ.fill(0);
+  if (s.crumbled) for (let k = 0; k < c.crackCells.length; k++) if ((s.crumbled >>> k) & 1) occ[c.crackCells[k]] = HOLE;
   for (let i = 0; i < c.blocks.length; i++) {
     const a = s.pos[i];
     if (a < 0) continue;
@@ -313,12 +391,19 @@ export function reachable(c: Compiled, s: State, i: number): Int16Array {
   const { w, occ, seen, queue } = c;
   const stamp = ++c.stamp;
   const me = i + 1;
+  const tint = c.hasTints ? c.tint : null;
+  const col = b.colors[s.layer[i]];
   const fits = (a: number) => {
     const cells = b.cellsAt[a];
     if (!cells) return false;
     for (let k = 0; k < cells.length; k++) {
       const o = occ[cells[k]];
       if (o !== 0 && o !== me) return false;
+      // tinted floor of another colour: only if the block already stands there
+      if (tint && o !== me) {
+        const t = tint[cells[k]];
+        if (t >= 0 && t !== col) return false;
+      }
     }
     return true;
   };
@@ -398,7 +483,8 @@ export function exitFrom(c: Compiled, s: State, i: number, a: number): number {
     let clear = true;
     for (let k = 0; k < o.sweep.length; k++) {
       const v = c.occ[o.sweep[k]];
-      if (v !== 0 && v !== me) {
+      const t = c.tint[o.sweep[k]];
+      if ((v !== 0 && v !== me) || (t >= 0 && t !== col && v !== me)) {
         clear = false;
         break;
       }
@@ -460,6 +546,10 @@ export function exitMoves(c: Compiled, s: State, finalOnly = false): IMove[] {
 /** Apply a move known to be legal. Returns a new state. */
 export function applyMove(c: Compiled, s: State, m: IMove): State {
   const n = cloneState(s);
+  if (c.hasCracks) {
+    const to = m.g >= 0 && isFinalLayer(c, s, m.b) ? -1 : m.a;
+    n.crumbled = crumbleAfter(c, m.b, s.pos[m.b], to, s.crumbled);
+  }
   if (m.g < 0) {
     n.pos[m.b] = m.a;
   } else if (isFinalLayer(c, s, m.b)) {
@@ -486,7 +576,10 @@ export function checkMove(c: Compiled, s: State, m: IMove): string | null {
   const o = opts.find((o) => o.gate === m.g)!;
   if (gateColor(c, s, m.g) !== blockColor(c, s, m.b)) return 'gate colour does not match';
   if (!gateOpen(c, s, m.g, m.b)) return gateShut(c, s, m.g) ? 'gate has closed' : 'gate is locked or barred';
-  for (const ci of o.sweep) if (c.occ[ci] !== 0 && c.occ[ci] !== m.b + 1) return 'exit path blocked';
+  for (const ci of o.sweep) {
+    if (c.occ[ci] !== 0 && c.occ[ci] !== m.b + 1) return 'exit path blocked';
+    if (c.tint[ci] >= 0 && c.tint[ci] !== blockColor(c, s, m.b) && c.occ[ci] !== m.b + 1) return 'exit path blocked';
+  }
   return null;
 }
 
@@ -529,6 +622,7 @@ export function stateKey(c: Compiled, s: State): string {
       for (const v of list) codes[k++] = v;
     }
   }
+  if (s.crumbled) codes.push(0x1000 + (s.crumbled & 0x7ff), 0x1800 + ((s.crumbled >>> 11) & 0x7ff), 0x2000 + (s.crumbled >>> 22));
   return String.fromCharCode(...codes);
 }
 
@@ -547,10 +641,14 @@ export function dragPath(c: Compiled, s: State, i: number, to: number): number[]
   fillOccupancy(c, s);
   const b = c.blocks[i];
   const me = i + 1;
+  const col = b.colors[s.layer[i]];
   const fits = (a: number) => {
     const cells = b.cellsAt[a];
     if (!cells) return false;
-    for (const ci of cells) if (c.occ[ci] !== 0 && c.occ[ci] !== me) return false;
+    for (const ci of cells) {
+      if (c.occ[ci] !== 0 && c.occ[ci] !== me) return false;
+      if (c.tint[ci] >= 0 && c.tint[ci] !== col && c.occ[ci] !== me) return false;
+    }
     return true;
   };
   const prev = new Map<number, number>();
@@ -586,15 +684,15 @@ export function dragPath(c: Compiled, s: State, i: number, to: number): number[]
 /**
  * Relaxed clearability: can every block leave using exits only, if gates
  * accepted any colour of their cycle at any time, pressure plates were always
- * held, closing gates never closed, and a block counted as gone (and opened
- * padlocks) as soon as it could
- * leave/peel? This over-approximates what exit-only play
+ * held, closing gates never closed, cracked cells a leaving block rested on
+ * stayed floor, and a block counted as gone (and opened padlocks) as soon as
+ * it could leave/peel? This over-approximates what exit-only play
  * can achieve, so `false` proves at least one reposition is still needed.
  * Leaves c.occ in an undefined state.
  */
 export function relaxedClear(c: Compiled, s: State): boolean {
   const B = c.blocks.length;
-  const t: State = { pos: s.pos.slice(), layer: s.layer, exits: s.exits };
+  const t: State = { pos: s.pos.slice(), layer: s.layer, exits: s.exits, crumbled: s.crumbled };
   fillOccupancy(c, t);
   let alive = 0;
   for (let i = 0; i < B; i++) if (t.pos[i] >= 0) alive++;

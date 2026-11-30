@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import {
   type IMove,
   type State,
+  applyMove,
   canMove,
   dragPath,
   exitFrom,
@@ -670,17 +671,7 @@ export class PlayScene extends Phaser.Scene {
     let s = from;
     for (let k = 0; k < moves.length; k++) {
       this.hintCache.set(stateKey(c, s), moves.slice(k));
-      const m = moves[k];
-      const n = { pos: s.pos.slice(), layer: s.layer.slice(), exits: s.exits };
-      if (m.g < 0) n.pos[m.b] = m.a;
-      else if (isFinalLayer(c, s, m.b)) {
-        n.pos[m.b] = -1;
-        n.exits++;
-      } else {
-        n.pos[m.b] = m.a;
-        n.layer[m.b]++;
-      }
-      s = n;
+      s = applyMove(c, s, moves[k]);
     }
   }
 
@@ -697,14 +688,15 @@ export class PlayScene extends Phaser.Scene {
   }
 
   /**
-   * Dead ends only exist with shifting gates, pressure plates or closing gates: otherwise
-   * every reposition can be walked back, exits only free space, melt ice and
-   * open padlocks, and a peel's landing spot is reachable from where the block
-   * started, so a solvable level stays solvable whatever you do.
+   * Dead ends only exist with shifting gates, pressure plates, closing gates,
+   * cracked floor (holes cut you off) or tinted floor (a peeled core can be
+   * shut out): otherwise every reposition can be walked back, exits only free
+   * space, melt ice and open padlocks, and a peel's landing spot is reachable
+   * from where the block started, so a solvable level stays solvable whatever you do.
    */
   private async checkStuck() {
     const token = ++this.stuckToken;
-    if (!this.session.c.nonMonotone) return;
+    if (!this.session.c.mayDeadEnd) return;
     const res = await this.solveCurrent();
     if (token !== this.stuckToken || this.session.won) return;
     if (res === null) {

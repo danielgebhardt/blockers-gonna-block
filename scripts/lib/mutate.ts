@@ -15,7 +15,11 @@ import {
   randomShape,
   shuffle,
   addClose,
+  addCrack,
   addLock,
+  addTint,
+  tintable,
+  tintsOk,
   addPlate,
   finalColors,
   normalisePlatesLocks,
@@ -255,8 +259,71 @@ const ops: [Op, number][] = [
       if (spec.locks && spec.locks[1] > 0) choices.push('lock');
       if (spec.plates && spec.plates[1] > 0) choices.push('plate');
       if (spec.closing && spec.closing[1] > 0) choices.push('close', 'close');
+      if (spec.tints && spec.tints[1] > 0) choices.push('tint', 'tint');
+      if (spec.cracks && spec.cracks[1] > 0) choices.push('crack', 'crack');
       if (!choices.length) return null;
       const what = pick(rng, choices);
+      if (what === 'tint') {
+        const tints = p.tints ?? [];
+        const n = tints.length;
+        const r = rng();
+        if (n < spec.tints![1] && (n === 0 || r < 0.3)) {
+          if (!addTint(rng, p, spec.tints![1] - n)) return null;
+        } else if (n && r < 0.6) {
+          // move one tinted cell next to its old spot or anywhere
+          const k = randInt(rng, 0, n - 1);
+          const [x0, y0, col] = tints[k];
+          tints.splice(k, 1);
+          const near = rng() < 0.6;
+          const [x, y] = near
+            ? pick(rng, [[x0 + 1, y0], [x0 - 1, y0], [x0, y0 + 1], [x0, y0 - 1]] as [number, number][])
+            : [randInt(rng, 0, p.w - 1), randInt(rng, 0, p.h - 1)];
+          if (!tintable(p, x, y, col)) return null;
+          tints.push([x, y, col]);
+        } else if (n && r < 0.8) {
+          // recolour a cell (or its whole strip)
+          const k = randInt(rng, 0, n - 1);
+          const cols = usedColors(p).filter((c) => c !== tints[k][2]);
+          if (!cols.length) return null;
+          const col = pick(rng, cols);
+          const old = tints[k][2];
+          const strip = rng() < 0.6;
+          for (const tc of tints) {
+            const adj = Math.abs(tc[0] - tints[k][0]) + Math.abs(tc[1] - tints[k][1]) <= 2;
+            if (tc === tints[k] || (strip && adj && tc[2] === old)) tc[2] = col;
+          }
+        } else if (n > spec.tints![0]) {
+          tints.splice(randInt(rng, 0, n - 1), 1);
+          if (!tints.length) delete p.tints;
+        } else return null;
+        return tintsOk(p) ? p : null;
+      }
+      if (what === 'crack') {
+        const cracks = p.cracks ?? [];
+        const n = cracks.length;
+        const r = rng();
+        if (n < spec.cracks![1] && (n === 0 || r < 0.3)) {
+          if (!addCrack(rng, p)) return null;
+        } else if (n && r < 0.75) {
+          const k = randInt(rng, 0, n - 1);
+          const [x0, y0] = cracks[k];
+          cracks.splice(k, 1);
+          if (!cracks.length) delete p.cracks;
+          const near = rng() < 0.6;
+          const q = clone(p);
+          for (let t = 0; t < 8; t++) {
+            if (!addCrack(rng, q)) return null;
+            const [x, y] = q.cracks![q.cracks!.length - 1];
+            if (!near || Math.abs(x - x0) + Math.abs(y - y0) <= 2) return q;
+            q.cracks!.pop();
+          }
+          return null;
+        } else if (n > spec.cracks![0]) {
+          cracks.splice(randInt(rng, 0, n - 1), 1);
+          if (!cracks.length) delete p.cracks;
+        } else return null;
+        return p;
+      }
       if (what === 'close') {
         const n = p.gates.filter((g) => g.close !== undefined).length;
         const g = pick(rng, p.gates);
@@ -418,7 +485,9 @@ export function mutate(rng: Rng, p: Puzzle, spec: Spec): Puzzle {
       }
     }
     const q = op(rng, p, spec);
-    if (q && staticOk(q)) return q;
+    if (!q) continue;
+    if (q.tints || q.cracks) normalisePlatesLocks(q);
+    if (staticOk(q) && tintsOk(q)) return q;
   }
   return p;
 }

@@ -19,11 +19,15 @@
  *     leaving a plate can close a door) and closing gates (every exit brings
  *     them closer to shutting).
  *     Peels are never forced: the core stays behind and may get in the way.
+ *     Cracked floor keeps it safe: the cells a leaving block rests on collapse
+ *     whenever it moves off them, now or later, and were unusable until then.
+ *     Tinted floor is static, so it does too.
  *  2. A block that was just repositioned is not moved again: whatever it could
  *     reach next it could have reached in the previous drag (nothing else
  *     moved), so the pair of moves is never shorter than one.
  *
- * States are hashed with 64-bit Zobrist keys into an open-addressing table.
+ * States are hashed with 64-bit Zobrist keys into an open-addressing table;
+ * each collapsed crack adds its own key.
  * Identical blocks share Zobrist tables and the per-block keys are summed, so
  * swapping two identical blocks gives the same key (symmetry reduction).
  */
@@ -31,7 +35,9 @@ import {
   type Compiled,
   type IMove,
   type State,
+  applyMove,
   canMove,
+  crumbleAfter,
   exitFrom,
   fillOccupancy,
   initialState,
@@ -62,6 +68,9 @@ export interface SolveResult {
 interface Zobrist {
   hi: Int32Array[];
   lo: Int32Array[];
+  /** Per crack bit. */
+  chi: Int32Array;
+  clo: Int32Array;
 }
 
 const zcache = new WeakMap<Compiled, Zobrist>();
@@ -73,7 +82,7 @@ function zobrist(c: Compiled): Zobrist {
   const r32 = () => (rng() * 4294967296) | 0;
   const groups = Math.max(...Array.from(c.group)) + 1;
   const codes = c.size * 4 + 1;
-  z = { hi: [], lo: [] };
+  z = { hi: [], lo: [], chi: new Int32Array(0), clo: new Int32Array(0) };
   for (let g = 0; g < groups; g++) {
     const hi = new Int32Array(codes);
     const lo = new Int32Array(codes);
@@ -85,6 +94,8 @@ function zobrist(c: Compiled): Zobrist {
     z.hi.push(hi);
     z.lo.push(lo);
   }
+  z.chi = Int32Array.from(c.crackCells, () => r32());
+  z.clo = Int32Array.from(c.crackCells, () => r32());
   zcache.set(c, z);
   return z;
 }
@@ -152,6 +163,7 @@ class Pool {
   hi: Int32Array;
   lo: Int32Array;
   flags: Uint8Array;
+  crum: Int32Array;
   constructor(B: number) {
     this.B = B;
     this.codes = new Int16Array(this.cap * B);
@@ -161,6 +173,7 @@ class Pool {
     this.hi = new Int32Array(this.cap);
     this.lo = new Int32Array(this.cap);
     this.flags = new Uint8Array(this.cap);
+    this.crum = new Int32Array(this.cap);
   }
   alloc(): number {
     if (this.n === this.cap) {
@@ -177,6 +190,7 @@ class Pool {
       this.hi = grow(this.hi);
       this.lo = grow(this.lo);
       this.flags = grow(this.flags);
+      this.crum = grow(this.crum);
     }
     return this.n++;
   }
@@ -188,7 +202,8 @@ const F_PEEL = 2; // last move was a peel
 const packMove = (m: IMove) => m.b | (m.a << 5) | ((m.g + 1) << 20);
 const unpackMove = (v: number): IMove => ({ b: v & 31, a: (v >> 5) & 0x7fff, g: (v >> 20) - 1 });
 
-function stateFromCodes(codes: Int16Array, off: number, B: number, s: State) {
+function stateFromCodes(codes: Int16Array, off: number, B: number, s: State, crumbled: number) {
+  s.crumbled = crumbled;
   let exits = 0;
   for (let i = 0; i < B; i++) {
     const v = codes[off + i];
@@ -216,6 +231,11 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
   const buckets: number[][] = [];
   const grp = c.group;
 
+  const crumbKey = (mask: number, which: Int32Array) => {
+    let h = 0;
+    for (let k = 0; mask; k++, mask >>>= 1) if (mask & 1) h = (h + which[k]) | 0;
+    return h;
+  };
   const codeOf = (s: State, i: number) => (s.pos[i] < 0 ? 0 : s.pos[i] * 4 + s.layer[i] + 1);
   const layersTotal = (codes: Int16Array, off: number) => {
     let n = 0;
@@ -236,6 +256,9 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     hi0 = (hi0 + z.hi[grp[i]][v]) | 0;
     lo0 = (lo0 + z.lo[grp[i]][v]) | 0;
   }
+  hi0 = (hi0 + crumbKey(s0.crumbled, z.chi)) | 0;
+  lo0 = (lo0 + crumbKey(s0.crumbled, z.clo)) | 0;
+  pool.crum[r] = s0.crumbled;
   pool.parent[r] = -1;
   pool.move[r] = -1;
   pool.g[r] = 0;
@@ -246,7 +269,7 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
   if (h0 === 0) return { solvable: true, moves: [], imoves: [], nodes: 0 };
   (buckets[h0] ??= []).push(r);
 
-  const s: State = { pos: new Int16Array(B), layer: new Uint8Array(B), exits: 0 };
+  const s: State = { pos: new Int16Array(B), layer: new Uint8Array(B), exits: 0, crumbled: 0 };
   const reach: (Int16Array | null)[] = new Array(B).fill(null);
   const exitAt: Int16Array[] = new Array(B);
   let nodes = 0;
@@ -262,8 +285,17 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     else if (last) nv = 0;
     else nv = m.a * 4 + ((old - 1) & 3) + 2; // peel: same anchor index math, layer+1
     const gb = grp[b];
-    const hi = (pool.hi[parent] - z.hi[gb][old] + z.hi[gb][nv]) | 0;
-    const lo = (pool.lo[parent] - z.lo[gb][old] + z.lo[gb][nv]) | 0;
+    let hi = (pool.hi[parent] - z.hi[gb][old] + z.hi[gb][nv]) | 0;
+    let lo = (pool.lo[parent] - z.lo[gb][old] + z.lo[gb][nv]) | 0;
+    const pm = pool.crum[parent];
+    let cm = pm;
+    if (c.hasCracks) {
+      cm = crumbleAfter(c, b, (old - 1) >> 2, nv === 0 ? -1 : m.a, pm);
+      if (cm !== pm) {
+        hi = (hi + crumbKey(cm & ~pm, z.chi)) | 0;
+        lo = (lo + crumbKey(cm & ~pm, z.clo)) | 0;
+      }
+    }
     const g = pool.g[parent] + 1;
     const ex = table.get(hi, lo);
     if (ex !== -1 && pool.g[ex] <= g) return -1;
@@ -277,6 +309,7 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     pool.hi[n] = hi;
     pool.lo[n] = lo;
     pool.flags[n] = peel ? F_PEEL : 0;
+    pool.crum[n] = cm;
     table.set(hi, lo, n);
     const h = layersTotal(codes, n * B);
     if (h === 0) return n; // goal
@@ -298,7 +331,7 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     const n = buckets[f].pop()!;
     const key = table.get(pool.hi[n], pool.lo[n]);
     if (key !== n) continue; // superseded by a cheaper path
-    stateFromCodes(pool.codes, n * B, B, s);
+    stateFromCodes(pool.codes, n * B, B, s, pool.crum[n]);
     fillOccupancy(c, s);
 
     // which block may not move (just repositioned)
@@ -370,16 +403,8 @@ export function optimalFirstMoves(c: Compiled, s: State, par: number, maxNodes =
   let n = 0;
   const seen = new Set<string>();
   for (const m of legalMoves(c, s)) {
-    const t: State = { pos: s.pos.slice(), layer: s.layer.slice(), exits: s.exits };
-    if (m.g < 0) t.pos[m.b] = m.a;
-    else if (isFinalLayer(c, s, m.b)) {
-      t.pos[m.b] = -1;
-      t.exits++;
-    } else {
-      t.pos[m.b] = m.a;
-      t.layer[m.b]++;
-    }
-    const key = Array.from(t.pos).join() + '|' + Array.from(t.layer).join();
+    const t = applyMove(c, s, m);
+    const key = Array.from(t.pos).join() + '|' + Array.from(t.layer).join() + '|' + t.crumbled;
     if (seen.has(key)) continue;
     seen.add(key);
     const r = solve(c, t, { maxNodes });

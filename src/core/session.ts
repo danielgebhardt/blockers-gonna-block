@@ -64,7 +64,8 @@ export class Session {
    * only repositioned this block, the drag extends that move (dragging it
    * back where it started cancels the move). A move ends when a block leaves
    * or peels. Par is unaffected: one drag can always reach anywhere two
-   * consecutive drags of the same block could (nothing else moved).
+   * consecutive drags of the same block could (nothing else moved; stopping
+   * on a crack in between only makes a hole).
    */
   play(m: IMove): boolean {
     if (this.won || checkMove(this.c, this.state, m)) return false;
@@ -73,8 +74,8 @@ export class Session {
     if (extend) {
       last.move = m;
       this.state = applyMove(this.c, this.state, m);
-      // back to where the move started: it never happened
-      if (m.g < 0 && last.before.pos[m.b] === m.a) this.history.pop();
+      // back to where the move started: it never happened (unless a crack gave way meanwhile)
+      if (m.g < 0 && last.before.pos[m.b] === m.a && last.before.crumbled === this.state.crumbled) this.history.pop();
       return true;
     }
     this.history.push({ move: m, before: cloneState(this.state) });

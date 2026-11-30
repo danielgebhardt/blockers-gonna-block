@@ -9,6 +9,8 @@
  *  - padlock                -> removed
  *  - pressure plate         -> removed (its gates always open)
  *  - closing gate           -> never closes
+ *  - tinted floor patch     -> plain floor (4-connected cells of one colour)
+ *  - cracked floor patch    -> solid floor (4-connected cracks)
  *  - layered block          -> replaced by a plain block of its core colour,
  *                              and (separately) of its shell colour
  *
@@ -23,7 +25,7 @@ import type { Puzzle } from './types';
 
 export interface Obstacle {
   name: string;
-  kind: 'wall' | 'axis' | 'ice' | 'layer' | 'shift' | 'lock' | 'plate' | 'close';
+  kind: 'wall' | 'axis' | 'ice' | 'layer' | 'shift' | 'lock' | 'plate' | 'close' | 'tint' | 'crack';
   variants: Puzzle[];
 }
 
@@ -57,6 +59,27 @@ export function obstacleComponents(p: Puzzle): { ch: string; cells: [number, num
       }
       out.push({ ch, cells });
     }
+  return out;
+}
+
+/** 4-connected groups of cells (indices into `cells`) where `same(a, b)` links neighbours. */
+export function patches<T extends [number, number, ...number[]]>(cells: T[], same: (a: T, b: T) => boolean = () => true): number[][] {
+  const seen = new Set<number>();
+  const out: number[][] = [];
+  cells.forEach((_, i) => {
+    if (seen.has(i)) return;
+    const grp = [i];
+    seen.add(i);
+    for (let k = 0; k < grp.length; k++) {
+      const a = cells[grp[k]];
+      cells.forEach((b, j) => {
+        if (seen.has(j) || Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) !== 1 || !same(a, b)) return;
+        seen.add(j);
+        grp.push(j);
+      });
+    }
+    out.push(grp);
+  });
   return out;
 }
 
@@ -114,6 +137,22 @@ export function listObstacles(p: Puzzle): Obstacle[] {
     if (!v.plates.length) delete v.plates;
     obs.push({ name: `plate#${k}`, kind: 'plate', variants: [v] });
   });
+  const tints = p.tints ?? [];
+  for (const grp of patches(tints, (a, b) => a[2] === b[2])) {
+    const v = clonePuzzle(p);
+    v.tints = tints.filter((_, j) => !grp.includes(j));
+    if (!v.tints.length) delete v.tints;
+    const [x, y] = tints[grp[0]];
+    obs.push({ name: `tint@${x},${y}`, kind: 'tint', variants: [v] });
+  }
+  const cracks = p.cracks ?? [];
+  for (const grp of patches(cracks)) {
+    const v = clonePuzzle(p);
+    v.cracks = cracks.filter((_, j) => !grp.includes(j));
+    if (!v.cracks.length) delete v.cracks;
+    const [x, y] = cracks[grp[0]];
+    obs.push({ name: `crack@${x},${y}`, kind: 'crack', variants: [v] });
+  }
   return obs;
 }
 

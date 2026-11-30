@@ -26,7 +26,7 @@ function getWorker(): Worker {
 
 export function solveFrom(key: string, puzzle: Puzzle, s: State, maxNodes = 1_500_000): Promise<HintResult> {
   const id = nextId++;
-  const req: SolveRequest = { id, key, puzzle, pos: Array.from(s.pos), layer: Array.from(s.layer), maxNodes };
+  const req: SolveRequest = { id, key, puzzle, pos: Array.from(s.pos), layer: Array.from(s.layer), crumbled: s.crumbled, maxNodes };
   return new Promise((resolve) => {
     pending.set(id, resolve);
     getWorker().postMessage(req);

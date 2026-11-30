@@ -70,6 +70,18 @@ export interface Puzzle {
   gates: GateDef[];
   /** Pressure plate cells (floor cells), referenced by GateDef.plate. */
   plates?: [number, number][];
+  /**
+   * Tinted floor cells [x, y, colour]: only a block whose current (outer)
+   * colour is that colour may move onto one. A block already standing on one
+   * (it just peeled) may still move off it.
+   */
+  tints?: [number, number, number][];
+  /**
+   * Cracked floor cells [x, y]: blocks can cross and stop on them, but once a
+   * block that was resting on one moves off it (or leaves from it), it
+   * collapses into a hole for good. Passing over one mid-drag is safe.
+   */
+  cracks?: [number, number][];
 }
 
 /**

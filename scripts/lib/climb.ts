@@ -24,6 +24,8 @@ export function obstacleCounts(p: Puzzle) {
     locks: p.gates.filter((g) => g.lock !== undefined).length,
     plates: p.plates?.length ?? 0,
     closing: p.gates.filter((g) => g.close !== undefined).length,
+    tints: p.tints?.length ?? 0,
+    cracks: p.cracks?.length ?? 0,
   };
 }
 
@@ -46,6 +48,8 @@ export function specShortfall(p: Puzzle, spec: Spec): number {
   s += need(c.locks, spec.locks) * 3;
   s += need(c.plates, spec.plates) * 3;
   s += need(c.closing, spec.closing) * 3;
+  s += need(c.tints, spec.tints) * 3;
+  s += need(c.cracks, spec.cracks) * 3;
   return s;
 }
 

@@ -7,8 +7,15 @@ import {
   initialState,
   isWon,
   legalMoves,
-  replay,
+  reachable,
+  fillOccupancy,
+  stateKey,
+  HOLE,
 } from '../src/core/engine';
+import { replay } from '../src/core/engine';
+import { Session } from '../src/core/session';
+import { listObstacles } from '../src/core/audit';
+import type { LevelDef } from '../src/core/types';
 import { solve } from '../src/core/solver';
 import type { Puzzle } from '../src/core/types';
 
@@ -276,5 +283,149 @@ describe('closing gates', () => {
     const c = compile(p);
     s = applyMove(c, s, fromMove(c, { b: 1, x: 2, y: 1, g: 1 }));
     expect(solve(c, s).solvable).toBe(true);
+  });
+});
+
+describe('tinted floor', () => {
+  const ONE1: [number, number][] = [[0, 0]];
+  // a 3x3 box; the middle of the top row is tinted blue
+  const base: Puzzle = {
+    w: 3,
+    h: 3,
+    grid: ['...', '...', '...'],
+    blocks: [
+      { cells: ONE1, x: 0, y: 0, colors: [0] },
+      { cells: ONE1, x: 0, y: 2, colors: [1] },
+    ],
+    gates: [
+      { side: 'E', start: 0, len: 1, colors: [0] },
+      { side: 'E', start: 2, len: 1, colors: [1] },
+    ],
+    tints: [[1, 0, 1]],
+  };
+
+  it('only blocks of its colour can move onto it', () => {
+    const c = compile(base);
+    const s = initialState(c);
+    fillOccupancy(c, s);
+    const red = Array.from(reachable(c, s, 0));
+    expect(red).not.toContain(1); // (1,0) is blue floor
+    expect(red).toContain(2); // red goes round underneath
+    fillOccupancy(c, s);
+    expect(Array.from(reachable(c, s, 1))).toContain(1);
+    expect(checkMove(c, s, fromMove(c, { b: 0, x: 1, y: 0 }))).toBe('target not reachable');
+  });
+
+  it('a block cannot start on floor of another colour', () => {
+    const p: Puzzle = JSON.parse(JSON.stringify(base));
+    p.tints = [[0, 0, 1]];
+    expect(() => compile(p)).toThrow();
+  });
+
+  it('a peeled core may walk off floor tinted its shell colour, but not back on', () => {
+    const p: Puzzle = {
+      w: 3,
+      h: 1,
+      grid: ['...'],
+      blocks: [{ cells: ONE1, x: 2, y: 0, colors: [1, 0] }],
+      gates: [
+        { side: 'E', start: 0, len: 1, colors: [1] },
+        { side: 'W', start: 0, len: 1, colors: [0] },
+      ],
+      tints: [[2, 0, 1]],
+    };
+    const c = compile(p);
+    expect(c.mayDeadEnd).toBe(true);
+    let s = applyMove(c, initialState(c), fromMove(c, { b: 0, x: 2, y: 0, g: 0 }));
+    expect(s.layer[0]).toBe(1);
+    s = applyMove(c, s, fromMove(c, { b: 0, x: 1, y: 0 }));
+    expect(checkMove(c, s, fromMove(c, { b: 0, x: 2, y: 0 }))).toBe('target not reachable');
+    expect(solve(c).moves.length).toBe(2);
+  });
+
+  it('each tinted patch is an obstacle', () => {
+    const p: Puzzle = { ...base, tints: [[1, 0, 1], [2, 0, 1], [1, 1, 0]] };
+    expect(compile(p).hasTints).toBe(true);
+    expect(listObstacles(p).filter((o) => o.kind === 'tint').map((o) => o.name)).toEqual(['tint@1,0', 'tint@1,1']);
+  });
+});
+
+describe('cracked floor', () => {
+  const ONE1: [number, number][] = [[0, 0]];
+  // 4x1 corridor with a crack at x=1; red mono at x=0
+  const p: Puzzle = {
+    w: 4,
+    h: 1,
+    grid: ['....'],
+    blocks: [{ cells: ONE1, x: 0, y: 0, colors: [0] }],
+    gates: [{ side: 'E', start: 0, len: 1, colors: [0] }],
+    cracks: [[1, 0]],
+  };
+
+  it('passing over a crack mid-drag is safe', () => {
+    const c = compile(p);
+    const s = applyMove(c, initialState(c), fromMove(c, { b: 0, x: 3, y: 0 }));
+    expect(s.crumbled).toBe(0);
+  });
+
+  it('a crack collapses once a block resting on it moves off', () => {
+    const c = compile(p);
+    let s = applyMove(c, initialState(c), fromMove(c, { b: 0, x: 1, y: 0 }));
+    expect(s.crumbled).toBe(0);
+    s = applyMove(c, s, fromMove(c, { b: 0, x: 2, y: 0 }));
+    expect(s.crumbled).toBe(1);
+    expect(fillOccupancy(c, s)[1]).toBe(HOLE);
+    // no way back across the hole
+    expect(checkMove(c, s, fromMove(c, { b: 0, x: 0, y: 0 }))).toBe('target not reachable');
+    expect(stateKey(c, s)).not.toBe(stateKey(c, { ...s, crumbled: 0 }));
+  });
+
+  it('leaving the board from a crack collapses it too; a peel in place does not', () => {
+    const q: Puzzle = { ...p, cracks: [[3, 0]], blocks: [{ cells: ONE1, x: 3, y: 0, colors: [1, 0] }], gates: [{ side: 'E', start: 0, len: 1, colors: [1, 0] }] };
+    const c = compile(q);
+    let s = applyMove(c, initialState(c), fromMove(c, { b: 0, x: 3, y: 0, g: 0 })); // shell peels (gate cycles to red)
+    expect(s.crumbled).toBe(0);
+    s = applyMove(c, s, fromMove(c, { b: 0, x: 3, y: 0, g: 0 }));
+    expect(isWon(s)).toBe(true);
+    expect(s.crumbled).toBe(1);
+  });
+
+  it('a hole can cut a block off (dead end) and the solver plans round it', () => {
+    // blue on the crack must leave east before red crosses; red parked on the crack would wall blue in
+    const q: Puzzle = {
+      w: 3,
+      h: 1,
+      grid: ['...'],
+      blocks: [
+        { cells: ONE1, x: 0, y: 0, colors: [1] },
+        { cells: ONE1, x: 2, y: 0, colors: [0] },
+      ],
+      gates: [
+        { side: 'W', start: 0, len: 1, colors: [0] },
+        { side: 'E', start: 0, len: 1, colors: [1] },
+      ],
+      cracks: [[1, 0]],
+    };
+    const c = compile(q);
+    expect(c.mayDeadEnd).toBe(true);
+    expect(solve(c).solvable).toBe(false); // they can never pass each other in a corridor
+    const open: Puzzle = { ...q, h: 2, grid: ['...', '.#.'], cracks: [[1, 0]] };
+    const co = compile(open);
+    const r = solve(co);
+    expect(r.solvable).toBe(true);
+    expect(isWon(replay(co, r.moves))).toBe(true);
+  });
+
+  it('dragging a block back home after a crack gave way still counts as a move', () => {
+    const level = { ...p, id: 't-01', index: 1, set: 1, pos: 1, name: 't', par: 1, solution: [], stats: {} } as unknown as LevelDef;
+    const ses = new Session(level);
+    const c = ses.c;
+    expect(ses.play({ b: 0, a: 1, g: -1 })).toBe(true); // stop on the crack
+    expect(ses.moves).toBe(1);
+    // same block, same move, back home: the crack collapses, so the move stands
+    expect(ses.play({ b: 0, a: 0, g: -1 })).toBe(true);
+    expect(ses.moves).toBe(1);
+    expect(ses.state.crumbled).toBe(1);
+    expect(c.hasCracks).toBe(true);
   });
 });

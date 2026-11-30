@@ -272,6 +272,9 @@ const SPEC_OVERRIDES: Record<string, SpecBody> = {
   'shift-20': { w: 6, h: 7, colors: 4, blocks: [8, 11], shapes: SHAPES_ALL, layered: [1, 2], shifting: [1, 2] },
   // its mixed-in shell was decoration in every climb; the plate and padlock both matter
   'plates-25': { w: 6, h: 7, colors: 4, blocks: [8, 11], shapes: SHAPES_ALL, locks: [1, 1], plates: [1, 2] },
+  // too open in all 4 climbs (par 9-13 < 14, up to 17 par-first moves): two more blocks
+  'close-08': { w: 6, h: 6, colors: 4, blocks: [9, 12], shapes: SHAPES_ALL, closing: [1, 2], extraGates: [0, 1] },
+  'close-09': { w: 6, h: 7, colors: 4, blocks: [9, 12], shapes: SHAPES_ALL, oneway: [1, 2], closing: [1, 2], extraGates: [0, 1] },
 };
 
 export const SLOTS: Slot[] = SETS.flatMap((setDef, si) => {

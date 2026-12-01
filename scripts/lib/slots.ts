@@ -294,6 +294,10 @@ const SPEC_OVERRIDES: Record<string, SpecBody> = {
   // too open in all 4 climbs (par 9-13 < 14, up to 17 par-first moves): two more blocks
   'close-08': { w: 6, h: 6, colors: 4, blocks: [9, 12], shapes: SHAPES_ALL, closing: [1, 2], extraGates: [0, 1] },
   'close-09': { w: 6, h: 7, colors: 4, blocks: [9, 12], shapes: SHAPES_ALL, oneway: [1, 2], closing: [1, 2], extraGates: [0, 1] },
+  // 7x7 came out too open in all 10 climbs (repos 4-8 < 9, up to 13 par-first moves): denser 6x7
+  'crack-25': { w: 6, h: 7, colors: 4, blocks: [10, 13], shapes: SHAPES_ALL, walls: [1, 3], cracks: [4, 8] },
+  // same on 7x7, and its one-way block kept being stripped as decoration: denser 6x7, no voids
+  'crack-30': { w: 6, h: 7, colors: 4, blocks: [10, 13], shapes: SHAPES_ALL, oneway: [1, 2], cracks: [4, 8] },
 };
 
 export const SLOTS: Slot[] = SETS.flatMap((setDef, si) => {

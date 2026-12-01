@@ -64,7 +64,7 @@ Read `README.md` for the rules, layout and level pipeline.
 - `src/game/debug.ts`: on-device diagnostics panel (DOM, not Phaser): loop, tweens, dragged block, page events, captured errors. Open with `?debug` or 5 quick taps in the top-left corner below the status bar; tap the panel to close; never persisted. It found the iOS `navigator.vibrate` bug.
 - `scripts/generate.ts` takes `--only '<id regex>' --climbs N --resume --select-only`. Helpers live in `scripts/lib/{slots,construct,mutate,climb,evaluate,finish,worker}.ts`.
   - `finish.ts` strips decorative obstacles and re-evaluates the level.
-  - `slots.ts` has `SPEC_OVERRIDES` for `shift-20`, `plates-25`, `close-08` and `close-09`.
+  - `slots.ts` has `SPEC_OVERRIDES` for `shift-20`, `plates-25`, `close-08`, `close-09`, `crack-25` and `crack-30`.
 - `scripts/freeze.ts '<regex>'` pins level hashes in `src/levels/levels.lock.json`.
 - `scripts/repair.ts` strips decorative obstacles from existing candidates.
 - `e2e/play.ts <numbers> [--shots a,b]`: Playwright at Pixel 7 size with real CDP touch drags. It asserts that each level clears in exactly par.
@@ -77,12 +77,12 @@ Read `README.md` for the rules, layout and level pipeline.
 3. Run `--select-only`, then diff the levels against HEAD. Re-run the touch playthrough for any level whose pick changed.
 4. Run `npm test`, then `e2e/play.ts` on every new level, then freeze, then commit and push main.
 
-The cloud container restarts every 1–2 hours. Candidates persist in `scripts/out/` (gitignored), so resume with `--resume`. Check progress every 15 minutes rather than waiting hours.
+The cloud container restarts often (anywhere from 20 minutes to a few hours). Candidates persist in `scripts/out/` (gitignored), so resume with `--resume`. Check progress every 15 minutes rather than waiting hours.
 
 ## State
-- All 250 levels are generated, frozen and shipped, and 1031 tests pass.
+- All 310 levels are generated, frozen and shipped, and 1280 tests pass.
 - Level 150 (`shift-20`) ships as a documented near miss of its targets.
-- The generator doesn't target dead-end "traps", so the Shifting Gates, Pressure Plates and Closing Time sets test move order more than traps. Adding a trap target is a possible next improvement.
+- The generator doesn't target dead-end "traps", so the Shifting Gates, Pressure Plates and Closing Time sets test move order more than traps (Cracking Up makes real traps possible, but they aren't targeted either). Adding a trap target is a possible next improvement.
 - All automated testing has been in Chromium at Pixel 7 size. The iOS build is only compile-checked in CI; it's tested on the user's devices. The user plays on a real phone and gives feedback.
 
 ## Rules for future work

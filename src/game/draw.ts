@@ -217,6 +217,7 @@ export function drawBoard(
   plates: [number, number][] = [],
   tints: [number, number, number][] = [],
   cracks: [number, number][] = [],
+  paints: [number, number, number][] = [],
 ) {
   g.clear();
   const solid = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && grid[y][x] !== ' ';
@@ -274,6 +275,45 @@ export function drawBoard(
   tints.forEach(([x, y, c]) => drawTint(g, x, y, c, cs, (dx, dy) => tintSet.has(`${x + dx},${y + dy},${c}`)));
   cracks.forEach(([x, y]) => drawCrack(g, x, y, cs));
   plates.forEach(([x, y], k) => drawPlate(g, x, y, k, cs));
+  paints.forEach(([x, y, c]) => drawPaint(g, x, y, c, cs));
+}
+
+/**
+ * A paint pot: a round puddle of paint in a dark tin rim, with a few splashes
+ * on the floor around it and the colour's glyph. Unlike tinted floor (a
+ * striped lane with a kerb) it is a round blob that doesn't fill the cell.
+ */
+export function drawPaint(g: G, x: number, y: number, c: number, cs: number) {
+  const col = COLORS[c];
+  const cx = x * cs + cs / 2;
+  const cy = y * cs + cs / 2;
+  const r = cs * 0.34;
+  // splashes on the floor
+  const rnd = seeded(x * 41 + y * 23 + c * 7 + 1);
+  g.fillStyle(col.base, 0.85);
+  for (let k = 0; k < 5; k++) {
+    const a = rnd() * Math.PI * 2;
+    const d = r * (1.08 + rnd() * 0.22);
+    g.fillCircle(cx + Math.cos(a) * d, cy + Math.sin(a) * d, cs * (0.025 + rnd() * 0.03));
+  }
+  // tin rim, then the paint
+  g.fillStyle(0x000000, 0.25);
+  g.fillCircle(cx, cy + cs * 0.035, r * 1.04);
+  g.fillStyle(0x8a8ea6, 1);
+  g.fillCircle(cx, cy, r);
+  g.fillStyle(0x4a4e66, 1);
+  g.fillCircle(cx, cy, r * 0.88);
+  g.fillStyle(col.dark, 1);
+  g.fillCircle(cx, cy + r * 0.04, r * 0.8);
+  g.fillStyle(col.base, 1);
+  g.fillCircle(cx, cy, r * 0.74);
+  // a drip running over the rim, and a wet highlight
+  g.fillStyle(col.base, 1);
+  g.fillRoundedRect(cx + r * 0.3, cy + r * 0.45, r * 0.22, r * 0.72, r * 0.11);
+  g.fillCircle(cx + r * 0.41, cy + r * 1.15, r * 0.15);
+  g.fillStyle(col.light, 0.85);
+  g.fillEllipse(cx - r * 0.3, cy - r * 0.32, r * 0.42, r * 0.22);
+  drawGlyph(g, col.glyph, cx, cy + r * 0.06, cs * 0.12, col.dark, 0.7);
 }
 
 /**
@@ -865,6 +905,13 @@ export function drawSetEmblem(g: G, set: number, cs: number): number {
     drawHole(g, 1, 1, cs * 0.5);
     drawCrack(g, 1, 0, cs * 0.5);
     drawCrack(g, 0, 1, cs * 0.5);
+    return cs;
+  }
+  if (set === 12) {
+    // a blue pot on a floor tile
+    g.fillStyle(0xe9e2d4, 1);
+    g.fillRoundedRect(0, 0, cs, cs, cs * 0.12);
+    drawPaint(g, 0, 0, 1, cs);
     return cs;
   }
   const look = looks[set - 1] ?? looks[0];

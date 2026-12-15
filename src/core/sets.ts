@@ -22,6 +22,7 @@ export const SETS: SetDef[] = [
   { key: 'close', name: 'Closing Time', blurb: 'Gates that shut', size: 30 },
   { key: 'tint', name: 'Colour Coded', blurb: 'Floors for one colour', size: 30 },
   { key: 'crack', name: 'Cracking Up', blurb: 'Floors that give way', size: 30 },
+  { key: 'paint', name: 'Paint Pots', blurb: 'Floors that recolour', size: 30 },
 ];
 
 export const TOTAL_LEVELS = SETS.reduce((a, s) => a + s.size, 0);

@@ -1,7 +1,7 @@
 /** Simulated-annealing hill climb toward harder levels for one spec. */
 import { mulberry32 } from '../../src/core/rng';
 import type { Puzzle } from '../../src/core/types';
-import { type Spec, construct } from './construct';
+import { type Spec, construct, orphanCount } from './construct';
 import type { Slot } from './slots';
 import { type Eval, evaluate } from './evaluate';
 import { mutate, pruneGates } from './mutate';
@@ -26,6 +26,8 @@ export function obstacleCounts(p: Puzzle) {
     closing: p.gates.filter((g) => g.close !== undefined).length,
     tints: p.tints?.length ?? 0,
     cracks: p.cracks?.length ?? 0,
+    paints: p.paints?.length ?? 0,
+    orphans: orphanCount(p),
   };
 }
 
@@ -50,6 +52,8 @@ export function specShortfall(p: Puzzle, spec: Spec): number {
   s += need(c.closing, spec.closing) * 3;
   s += need(c.tints, spec.tints) * 3;
   s += need(c.cracks, spec.cracks) * 3;
+  s += need(c.paints, spec.paints) * 3;
+  s += need(c.orphans, spec.orphans) * 3;
   return s;
 }
 

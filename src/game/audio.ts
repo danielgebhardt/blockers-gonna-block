@@ -138,6 +138,12 @@ export const sfx = {
     tone(open ? 220 : 180, 0.12, { to: open ? 330 : 120, vol: 0.18, type: 'square', attack: 0.01 });
     noise(0.08, { type: 'lowpass', freq: 900, vol: 0.12 });
   },
+  /** A block is repainted on a paint pot: a wet splat and a bright rising blip. */
+  paint() {
+    noise(0.16, { type: 'lowpass', freq: 900, to: 2600, q: 2.5, vol: 0.26 });
+    tone(392, 0.16, { to: 784, vol: 0.12, type: 'sine', delay: 0.04 });
+    tone(988, 0.12, { vol: 0.07, type: 'triangle', delay: 0.12 });
+  },
   /** A closing gate shuts for good: a heavy shutter coming down. */
   shut() {
     noise(0.22, { type: 'lowpass', freq: 1400, to: 300, vol: 0.28 });

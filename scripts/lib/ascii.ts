@@ -30,6 +30,8 @@ export function ascii(p: Puzzle): string {
       if (gt.side === 'E') g[k + 1][W - 1] = c;
     }
   });
+  // paint pots: lower-case colour letter on the floor (they never start under a block)
+  for (const [x, y, c] of p.paints ?? []) g[y + 1][x + 1] = String('rbgypo'[c] ?? c);
   p.blocks.forEach((b) => {
     let ch = COLOR_LETTERS[b.colors[b.colors.length - 1]];
     for (const [dx, dy] of b.cells) g[b.y + dy + 1][b.x + dx + 1] = ch;
@@ -48,5 +50,6 @@ export function ascii(p: Puzzle): string {
   const gates = p.gates
     .map((g, i) => `g${i}:${g.side}${g.start}+${g.len}=${g.colors.map((c) => COLOR_LETTERS[c]).join('>')}`)
     .join(' ');
-  return lines.join('\n') + '\n' + legend + '\n' + gates;
+  const pots = p.paints?.length ? '\npots (lower case on the floor): ' + p.paints.map(([x, y, c]) => `${x},${y}=${COLOR_LETTERS[c]}`).join(' ') : '';
+  return lines.join('\n') + '\n' + legend + '\n' + gates + pots;
 }

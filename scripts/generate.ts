@@ -95,6 +95,7 @@ export function violations(slot: Slot, c: Candidate): string[] {
   if (need(ob.gates.filter((g) => g.close !== undefined).length, slot.spec.closing)) v.push('missing closing');
   if (need(ob.tints?.length ?? 0, slot.spec.tints)) v.push('missing tints');
   if (need(ob.cracks?.length ?? 0, slot.spec.cracks)) v.push('missing cracks');
+  if (need(ob.paints?.length ?? 0, slot.spec.paints)) v.push('missing paints');
   const walls = ob.grid.join('').split('#').length - 1;
   const voids = ob.grid.join('').split(' ').length - 1;
   if (need(walls, slot.spec.walls) || need(voids, slot.spec.voids)) v.push('missing walls/voids');
@@ -155,6 +156,7 @@ function toLevel(slot: Slot, c: Candidate): LevelDef {
     ...(c.puzzle.plates?.length ? { plates: c.puzzle.plates } : {}),
     ...(c.puzzle.tints?.length ? { tints: c.puzzle.tints } : {}),
     ...(c.puzzle.cracks?.length ? { cracks: c.puzzle.cracks } : {}),
+    ...(c.puzzle.paints?.length ? { paints: c.puzzle.paints } : {}),
     par: e.par,
     solution: e.moves,
     stats: {

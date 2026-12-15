@@ -3,6 +3,7 @@ import {
   type IMove,
   type State,
   applyMove,
+  blockColor,
   canMove,
   dragPath,
   exitFrom,
@@ -33,6 +34,8 @@ interface View {
   ice: Phaser.GameObjects.Text | null;
   anchor: number;
   layer: number;
+  /** Paint shown (State.paint), to know when to redraw. */
+  paint: number;
   iceShown: number;
   alive: boolean;
   /**
@@ -171,7 +174,7 @@ export class PlayScene extends Phaser.Scene {
     // board
     const bg = this.add.graphics();
     bg.setPosition(this.ox, this.oy);
-    drawBoard(bg, lvl.w, lvl.h, lvl.grid, cs, this.frame, lvl.plates ?? [], lvl.tints ?? [], lvl.cracks ?? []);
+    drawBoard(bg, lvl.w, lvl.h, lvl.grid, cs, this.frame, lvl.plates ?? [], lvl.tints ?? [], lvl.cracks ?? [], lvl.paints ?? []);
     this.holesG = this.add.graphics().setPosition(this.ox, this.oy).setDepth(1);
     this.shownCrumbled = 0;
     this.drawHoles();
@@ -194,7 +197,7 @@ export class PlayScene extends Phaser.Scene {
       const g = this.add.graphics();
       const c = this.add.container(0, 0, [g]).setDepth(10);
       g.setPosition((-b.bw * cs) / 2, (-b.bh * cs) / 2);
-      const v: View = { c, g, ice: null, anchor: -1, layer: -1, iceShown: -1, alive: true, pos: null, scl: null, posEnd: 0 };
+      const v: View = { c, g, ice: null, anchor: -1, layer: -1, paint: -1, iceShown: -1, alive: true, pos: null, scl: null, posEnd: 0 };
       this.views.push(v);
       this.placeView(i, this.session.state.pos[i]);
       this.redrawView(i);
@@ -243,8 +246,12 @@ export class PlayScene extends Phaser.Scene {
     const s = this.session.state;
     const b = this.session.c.blocks[i];
     const ice = iceLeft(this.session.c, s, i);
-    drawBlock(v.g, { cells: b.def.cells, colors: b.colors, layer: s.layer[i], axis: b.def.axis, ice, seed: i }, this.cs);
+    // a repainted block shows the paint as its current (outer) colour
+    const colors = b.colors.slice();
+    if (s.paint[i] >= 0) colors[s.layer[i]] = s.paint[i];
+    drawBlock(v.g, { cells: b.def.cells, colors, layer: s.layer[i], axis: b.def.axis, ice, seed: i }, this.cs);
     v.layer = s.layer[i];
+    v.paint = s.paint[i];
     v.iceShown = ice;
     if (ice > 0) {
       const [gx, gy] = centreCell(b.def.cells);
@@ -475,9 +482,42 @@ export class PlayScene extends Phaser.Scene {
     this.slideTo(v, x, y, 90, () => v.c.setPosition(x, y));
     this.scaleTo(v, 1, 90, () => v.c.setScale(1));
     if (d.cur === d.start) return;
+    const before = this.session.state;
     this.session.play({ b: d.i, a: d.cur, g: -1 });
     sfx.drop();
+    if (this.session.state.paint[d.i] !== before.paint[d.i]) this.repainted(d.i);
     this.afterMove();
+  }
+
+  /** Block i just stopped on a paint pot and changed colour: splash, then show the new coat. */
+  private repainted(i: number) {
+    const v = this.views[i];
+    const s = this.session.state;
+    const col = COLORS[blockColor(this.session.c, s, i)];
+    const [x, y] = this.anchorCentre(i, s.pos[i]);
+    sfx.paint();
+    haptic.light();
+    this.redrawView(i);
+    this.scaleTo(v, 1.1, 110, () => this.scaleTo(v, 1, 140, () => v.c.setScale(1)));
+    for (let k = 0; k < 12; k++) {
+      const g = this.add.graphics().setDepth(40);
+      const r = this.cs * (0.035 + Math.random() * 0.05);
+      g.fillStyle(k % 3 ? col.base : col.light, 1);
+      g.fillCircle(0, 0, r);
+      g.setPosition(x, y);
+      const a = (k / 12) * Math.PI * 2 + Math.random() * 0.4;
+      const dist = this.cs * (0.45 + Math.random() * 0.4);
+      this.tweens.add({
+        targets: g,
+        x: x + Math.cos(a) * dist,
+        y: y + Math.sin(a) * dist,
+        scale: 0.4,
+        alpha: 0,
+        duration: 320 + Math.random() * 160,
+        ease: 'Quad.easeOut',
+        onComplete: () => g.destroy(),
+      });
+    }
   }
 
   /** Slide a block, replacing its previous position tween. */
@@ -510,7 +550,7 @@ export class PlayScene extends Phaser.Scene {
   private doExit(i: number, a: number, g: number) {
     const s0 = this.session.state;
     const final = isFinalLayer(this.session.c, s0, i);
-    const shellColor = this.session.c.blocks[i].colors[s0.layer[i]];
+    const shellColor = blockColor(this.session.c, s0, i);
     if (!this.session.play({ b: i, a, g })) {
       this.syncViews(true);
       return;
@@ -565,6 +605,8 @@ export class PlayScene extends Phaser.Scene {
       v.c.setPosition(x, y).setDepth(10);
       v.anchor = a;
       this.redrawView(i);
+      // a core uncovered on a paint pot takes its colour at once
+      if (this.session.state.paint[i] >= 0) sfx.paint();
       v.c.setScale(0.8);
       this.tweens.add({
         targets: v.c,
@@ -701,7 +743,7 @@ export class PlayScene extends Phaser.Scene {
         return;
       }
       const [x, y] = this.anchorCentre(i, a);
-      const needRedraw = v.layer !== s.layer[i] || v.iceShown !== iceLeft(this.session.c, s, i);
+      const needRedraw = v.layer !== s.layer[i] || v.paint !== s.paint[i] || v.iceShown !== iceLeft(this.session.c, s, i);
       if (needRedraw) this.redrawView(i);
       if (!v.alive || !v.c.visible) {
         v.c.setPosition(x, y).setVisible(true).setDepth(10);
@@ -799,7 +841,7 @@ export class PlayScene extends Phaser.Scene {
     const fy = Math.floor(from / W) * cs;
     const tx = (m.a % W) * cs;
     const ty = Math.floor(m.a / W) * cs;
-    const col = COLORS[b.colors[s.layer[m.b]]];
+    const col = COLORS[blockColor(c, s, m.b)];
     // glow on the block to move
     g.fillStyle(0xffffff, 0.35);
     fillUnion(g, b.def.cells, cs, -cs * 0.04, cs * 0.24, fx, fy);
@@ -1062,6 +1104,7 @@ export class PlayScene extends Phaser.Scene {
           overlay: !!this.overlay,
           pos: Array.from(this.session.state.pos),
           layer: Array.from(this.session.state.layer),
+          paint: Array.from(this.session.state.paint),
           stars: starsFor(this.session.moves, this.level.par, this.session.usedUndo, this.session.usedHint),
           usedUndo: this.session.usedUndo,
           usedHint: this.session.usedHint,

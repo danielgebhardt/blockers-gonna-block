@@ -18,6 +18,12 @@ import {
   addCrack,
   addLock,
   addTint,
+  addPaint,
+  orphan,
+  orphanColors,
+  orphanCount,
+  paintable,
+  paintsOk,
   tintable,
   tintsOk,
   addPlate,
@@ -27,6 +33,8 @@ import {
 } from './construct';
 
 const usedColors = (p: Puzzle) => [...new Set(p.gates.flatMap((g) => g.colors))];
+/** Colours a block may take: the gate colours, plus (with paint pots) the orphan colours in use. */
+const blockColors = (p: Puzzle) => [...new Set([...usedColors(p), ...(p.paints?.length ? orphanColors(p) : [])])];
 
 function spotsFor(p: Puzzle, cells: [number, number][], skip: number) {
   const occ = occupancy(p, skip);
@@ -136,7 +144,7 @@ const ops: [Op, number][] = [
       const i = randInt(rng, 0, p.blocks.length - 1);
       const b = p.blocks[i];
       const k = randInt(rng, 0, b.colors.length - 1);
-      const opts = usedColors(p).filter(
+      const opts = blockColors(p).filter(
         (c) => !b.colors.includes(c) && hasFittingGate(p, b.cells, c, b.axis),
       );
       if (!opts.length) return null;
@@ -159,7 +167,7 @@ const ops: [Op, number][] = [
       }
       if (p.blocks.length >= spec.blocks[1]) return null;
       const cells = randomShape(rng, spec);
-      const cols = usedColors(p).filter((c) => hasFittingGate(p, cells, c));
+      const cols = blockColors(p).filter((c) => hasFittingGate(p, cells, c));
       if (!cols.length) return null;
       const s = spotsFor(p, cells, -1);
       if (!s.length) return null;
@@ -261,8 +269,58 @@ const ops: [Op, number][] = [
       if (spec.closing && spec.closing[1] > 0) choices.push('close', 'close');
       if (spec.tints && spec.tints[1] > 0) choices.push('tint', 'tint');
       if (spec.cracks && spec.cracks[1] > 0) choices.push('crack', 'crack');
+      if (spec.paints && spec.paints[1] > 0) choices.push('paint', 'paint');
+      if (spec.orphans && spec.orphans[1] > 0) choices.push('orphan');
       if (!choices.length) return null;
       const what = pick(rng, choices);
+      if (what === 'paint') {
+        const pots = p.paints ?? [];
+        const n = pots.length;
+        const r = rng();
+        if (n < spec.paints![1] && (n === 0 || r < 0.3)) {
+          if (!addPaint(rng, p, spec.paints![1] - n)) return null;
+        } else if (n && r < 0.65) {
+          // move one pot cell next to its old spot or anywhere
+          const k = randInt(rng, 0, n - 1);
+          const [x0, y0, col] = pots[k];
+          pots.splice(k, 1);
+          const near = rng() < 0.6;
+          const [x, y] = near
+            ? pick(rng, [[x0 + 1, y0], [x0 - 1, y0], [x0, y0 + 1], [x0, y0 - 1]] as [number, number][])
+            : [randInt(rng, 0, p.w - 1), randInt(rng, 0, p.h - 1)];
+          if (!paintable(p, x, y)) return null;
+          pots.push([x, y, col]);
+        } else if (n && r < 0.85) {
+          // recolour a pot (and its neighbours of the same colour)
+          const k = randInt(rng, 0, n - 1);
+          const cols = usedColors(p).filter((c) => c !== pots[k][2]);
+          if (!cols.length) return null;
+          const col = pick(rng, cols);
+          const old = pots[k][2];
+          const [x0, y0] = pots[k];
+          for (const pc of pots) if (pc[2] === old && Math.abs(pc[0] - x0) + Math.abs(pc[1] - y0) <= 1) pc[2] = col;
+        } else if (n > spec.paints![0]) {
+          pots.splice(randInt(rng, 0, n - 1), 1);
+          if (!pots.length) delete p.paints;
+        } else return null;
+        return p;
+      }
+      if (what === 'orphan') {
+        const n = orphanCount(p);
+        const gate = new Set(usedColors(p));
+        if (n < spec.orphans![1] && (n === 0 || rng() < 0.5)) {
+          const plain = p.blocks.map((b, i) => [b, i] as const).filter(([b]) => b.colors.length === 1 && gate.has(b.colors[0]));
+          if (!plain.length || !orphan(rng, p, pick(rng, plain)[1])) return null;
+        } else if (n > spec.orphans![0]) {
+          // give an orphan back a gate colour
+          const orph = p.blocks.filter((b) => !gate.has(b.colors[0]));
+          const b = pick(rng, orph);
+          const opts = usedColors(p).filter((c) => hasFittingGate(p, b.cells, c, b.axis));
+          if (!opts.length) return null;
+          b.colors = [pick(rng, opts)];
+        } else return null;
+        return p;
+      }
       if (what === 'tint') {
         const tints = p.tints ?? [];
         const n = tints.length;
@@ -486,8 +544,8 @@ export function mutate(rng: Rng, p: Puzzle, spec: Spec): Puzzle {
     }
     const q = op(rng, p, spec);
     if (!q) continue;
-    if (q.tints || q.cracks) normalisePlatesLocks(q);
-    if (staticOk(q) && tintsOk(q)) return q;
+    if (q.tints || q.cracks || q.paints) normalisePlatesLocks(q);
+    if (staticOk(q) && tintsOk(q) && paintsOk(q)) return q;
   }
   return p;
 }
@@ -495,7 +553,8 @@ export function mutate(rng: Rng, p: Puzzle, spec: Spec): Puzzle {
 /** Remove gates no block can ever use (static gates whose colour no block has). */
 export function pruneGates(p: Puzzle): Puzzle {
   const q = clone(p);
-  const cols = new Set(q.blocks.flatMap((b) => b.colors));
+  // a gate in a paint pot's colour can be used by any block once repainted
+  const cols = new Set([...q.blocks.flatMap((b) => b.colors), ...(q.paints ?? []).map((t) => t[2])]);
   q.gates = q.gates.filter((g) => g.colors.length > 1 || cols.has(g.colors[0]));
   return normalisePlatesLocks(q);
 }

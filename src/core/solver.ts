@@ -8,7 +8,9 @@
  * exit/peel move, plus one more when exits alone cannot clear the board even
  * in a relaxed game (gates accept any colour of their cycle, a block counts as
  * gone as soon as it can leave or peel). The +1 is computed lazily when a node
- * is popped, so generating children stays O(1) each.
+ * is popped, so generating children stays O(1) each. With paint pots, every
+ * block whose colour no gate ever shows needs a reposition of its own (onto a
+ * pot) first, so those count instead of the +1 when there are any.
  *
  * Sound pruning:
  *  1. When gates never change colour, taking a block off the board can only
@@ -24,10 +26,13 @@
  *     Tinted floor is static, so it does too.
  *  2. A block that was just repositioned is not moved again: whatever it could
  *     reach next it could have reached in the previous drag (nothing else
- *     moved), so the pair of moves is never shorter than one.
+ *     moved), so the pair of moves is never shorter than one. Unless that
+ *     drag repainted it: its colour (and so where it may go and leave) changed.
  *
  * States are hashed with 64-bit Zobrist keys into an open-addressing table;
- * each collapsed crack adds its own key.
+ * each collapsed crack adds its own key. A block's code is its anchor, layer
+ * and (with paint pots) paint: ((anchor * 4 + layer) * P + paint + 1) + 1,
+ * with P = 11 (paint -1..9) or 1 without pots, 0 once it has left.
  * Identical blocks share Zobrist tables and the per-block keys are summed, so
  * swapping two identical blocks gives the same key (symmetry reduction).
  */
@@ -42,6 +47,7 @@ import {
   fillOccupancy,
   initialState,
   isFinalLayer,
+  paintAfter,
   reachable,
   relaxedClear,
   legalMoves,
@@ -81,7 +87,7 @@ function zobrist(c: Compiled): Zobrist {
   const rng = mulberry32(0x5eed);
   const r32 = () => (rng() * 4294967296) | 0;
   const groups = Math.max(...Array.from(c.group)) + 1;
-  const codes = c.size * 4 + 1;
+  const codes = c.size * 4 * (c.hasPaints ? 11 : 1) + 1;
   z = { hi: [], lo: [], chi: new Int32Array(0), clo: new Int32Array(0) };
   for (let g = 0; g < groups; g++) {
     const hi = new Int32Array(codes);
@@ -198,11 +204,18 @@ class Pool {
 
 const F_REFINED = 1;
 const F_PEEL = 2; // last move was a peel
+const F_PAINT = 4; // last move repainted the block it moved
 
 const packMove = (m: IMove) => m.b | (m.a << 5) | ((m.g + 1) << 20);
 const unpackMove = (v: number): IMove => ({ b: v & 31, a: (v >> 5) & 0x7fff, g: (v >> 20) - 1 });
 
-function stateFromCodes(codes: Int16Array, off: number, B: number, s: State, crumbled: number) {
+/** Block code (see the header): 0 = gone. P = 11 with paint pots, else 1. */
+const encode = (pos: number, layer: number, paint: number, P: number) => (pos < 0 ? 0 : (pos * 4 + layer) * P + paint + 2);
+const codeLayer = (v: number, P: number) => (((v - 1) / P) | 0) & 3;
+const codePos = (v: number, P: number) => (((v - 1) / P) | 0) >> 2;
+const codePaint = (v: number, P: number) => ((v - 1) % P) - 1;
+
+function stateFromCodes(codes: Int16Array, off: number, B: number, s: State, crumbled: number, P: number) {
   s.crumbled = crumbled;
   let exits = 0;
   for (let i = 0; i < B; i++) {
@@ -210,10 +223,12 @@ function stateFromCodes(codes: Int16Array, off: number, B: number, s: State, cru
     if (v === 0) {
       s.pos[i] = -1;
       s.layer[i] = 0;
+      s.paint[i] = -1;
       exits++;
     } else {
-      s.pos[i] = (v - 1) >> 2;
-      s.layer[i] = (v - 1) & 3;
+      s.pos[i] = codePos(v, P);
+      s.layer[i] = codeLayer(v, P);
+      s.paint[i] = codePaint(v, P);
     }
   }
   s.exits = exits;
@@ -236,15 +251,31 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     for (let k = 0; mask; k++, mask >>>= 1) if (mask & 1) h = (h + which[k]) | 0;
     return h;
   };
-  const codeOf = (s: State, i: number) => (s.pos[i] < 0 ? 0 : s.pos[i] * 4 + s.layer[i] + 1);
+  const P = c.hasPaints ? 11 : 1;
+  const codeOf = (s: State, i: number) => encode(s.pos[i], s.layer[i], s.paint[i], P);
   const layersTotal = (codes: Int16Array, off: number) => {
     let n = 0;
     for (let i = 0; i < B; i++) {
       const v = codes[off + i];
-      if (v) n += c.blocks[i].colors.length - ((v - 1) & 3);
+      if (v) n += c.blocks[i].colors.length - codeLayer(v, P);
     }
     return n;
   };
+  // colours some gate shows at some point
+  const gateCols = new Set(c.gates.flatMap((g) => g.colors));
+  /** Blocks whose current colour no gate ever shows: each needs a repaint (a reposition) first. */
+  const unmatched = (codes: Int16Array, off: number) => {
+    if (!c.hasPaints) return 0;
+    let n = 0;
+    for (let i = 0; i < B; i++) {
+      const v = codes[off + i];
+      if (!v) continue;
+      const pt = codePaint(v, P);
+      if (!gateCols.has(pt >= 0 ? pt : c.blocks[i].colors[codeLayer(v, P)])) n++;
+    }
+    return n;
+  };
+  const hOf = (codes: Int16Array, off: number) => layersTotal(codes, off) + unmatched(codes, off);
 
   // root
   const r = pool.alloc();
@@ -265,11 +296,11 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
   pool.hi[r] = hi0;
   pool.lo[r] = lo0;
   table.set(hi0, lo0, r);
-  const h0 = layersTotal(pool.codes, 0);
+  const h0 = hOf(pool.codes, 0);
   if (h0 === 0) return { solvable: true, moves: [], imoves: [], nodes: 0 };
   (buckets[h0] ??= []).push(r);
 
-  const s: State = { pos: new Int16Array(B), layer: new Uint8Array(B), exits: 0, crumbled: 0 };
+  const s: State = { pos: new Int16Array(B), layer: new Uint8Array(B), exits: 0, crumbled: 0, paint: new Int8Array(B).fill(-1) };
   const reach: (Int16Array | null)[] = new Array(B).fill(null);
   const exitAt: Int16Array[] = new Array(B);
   let nodes = 0;
@@ -280,17 +311,23 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     const off = parent * B;
     const b = m.b;
     const old = pool.codes[off + b];
+    const layer = codeLayer(old, P);
     let nv: number;
-    if (m.g < 0) nv = m.a * 4 + ((old - 1) & 3) + 1;
-    else if (last) nv = 0;
-    else nv = m.a * 4 + ((old - 1) & 3) + 2; // peel: same anchor index math, layer+1
+    let painted = false;
+    if (m.g < 0) {
+      const pt = codePaint(old, P);
+      const np = c.hasPaints ? paintAfter(c, b, m.a, layer, pt) : -1;
+      painted = np !== pt;
+      nv = encode(m.a, layer, np, P);
+    } else if (last) nv = 0;
+    else nv = encode(m.a, layer + 1, c.hasPaints ? paintAfter(c, b, m.a, layer + 1, -1) : -1, P); // peel
     const gb = grp[b];
     let hi = (pool.hi[parent] - z.hi[gb][old] + z.hi[gb][nv]) | 0;
     let lo = (pool.lo[parent] - z.lo[gb][old] + z.lo[gb][nv]) | 0;
     const pm = pool.crum[parent];
     let cm = pm;
     if (c.hasCracks) {
-      cm = crumbleAfter(c, b, (old - 1) >> 2, nv === 0 ? -1 : m.a, pm);
+      cm = crumbleAfter(c, b, codePos(old, P), nv === 0 ? -1 : m.a, pm);
       if (cm !== pm) {
         hi = (hi + crumbKey(cm & ~pm, z.chi)) | 0;
         lo = (lo + crumbKey(cm & ~pm, z.clo)) | 0;
@@ -308,10 +345,10 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     pool.g[n] = g;
     pool.hi[n] = hi;
     pool.lo[n] = lo;
-    pool.flags[n] = peel ? F_PEEL : 0;
+    pool.flags[n] = (peel ? F_PEEL : 0) | (painted ? F_PAINT : 0);
     pool.crum[n] = cm;
     table.set(hi, lo, n);
-    const h = layersTotal(codes, n * B);
+    const h = hOf(codes, n * B);
     if (h === 0) return n; // goal
     // pathmax: the refined heuristic is consistent, so a child is never below its parent's f
     (buckets[Math.max(g + h, f)] ??= []).push(n);
@@ -331,12 +368,12 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     const n = buckets[f].pop()!;
     const key = table.get(pool.hi[n], pool.lo[n]);
     if (key !== n) continue; // superseded by a cheaper path
-    stateFromCodes(pool.codes, n * B, B, s, pool.crum[n]);
+    stateFromCodes(pool.codes, n * B, B, s, pool.crum[n], P);
     fillOccupancy(c, s);
 
-    // which block may not move (just repositioned)
+    // which block may not move (just repositioned, and not repainted by it)
     const lm = pool.move[n];
-    const skip = lm >= 0 && (lm >> 20) - 1 < 0 ? lm & 31 : -1;
+    const skip = lm >= 0 && (lm >> 20) - 1 < 0 && !(pool.flags[n] & F_PAINT) ? lm & 31 : -1;
 
     // reachability + exits for every movable block
     let anyExit = false;
@@ -361,7 +398,8 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     if (!(pool.flags[n] & F_REFINED)) {
       pool.flags[n] |= F_REFINED;
       // lazy heuristic refinement: +1 if exits alone can't clear the board
-      if (!anyExit || !relaxedClear(c, s)) {
+      // (already counted when some block needs repainting)
+      if (unmatched(pool.codes, n * B) === 0 && (!anyExit || !relaxedClear(c, s))) {
         // refined f = g + layers + 1; pathmax may already have pushed it this far
         const fr = pool.g[n] + layersTotal(pool.codes, n * B) + 1;
         if (fr > f) {
@@ -404,7 +442,7 @@ export function optimalFirstMoves(c: Compiled, s: State, par: number, maxNodes =
   const seen = new Set<string>();
   for (const m of legalMoves(c, s)) {
     const t = applyMove(c, s, m);
-    const key = Array.from(t.pos).join() + '|' + Array.from(t.layer).join() + '|' + t.crumbled;
+    const key = Array.from(t.pos).join() + '|' + Array.from(t.layer).join() + '|' + t.crumbled + '|' + Array.from(t.paint).join();
     if (seen.has(key)) continue;
     seen.add(key);
     const r = solve(c, t, { maxNodes });

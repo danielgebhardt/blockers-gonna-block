@@ -41,31 +41,48 @@ const specs: Spec[] = [
   { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 6], shapes: { domino: 3, V3: 1 }, cracks: [1, 3], tints: [1, 3], layered: [0, 1] },
 ];
 
-describe('solver is exact', () => {
-  it('A* with pruning matches brute-force BFS on random small puzzles', () => {
-    const rng = mulberry32(1234);
-    let checked = 0;
-    for (const spec of specs) {
-      for (let i = 0; i < 25; i++) {
-        const p = construct(rng, spec);
-        const c = compile(p);
-        const ref = bfsPar(c);
-        if (ref === undefined) continue; // state space too big for the reference
-        const a = solve(c);
-        const b = solve(c, undefined, { noPrune: true });
-        if (spec.locks) expect(c.hasLocks || !p.gates.some((g) => g.lock !== undefined)).toBe(true);
-        expect(a.solvable).toBe(ref !== null);
-        expect(b.solvable).toBe(ref !== null);
-        if (ref !== null) {
-          expect(a.moves.length).toBe(ref);
-          expect(b.moves.length).toBe(ref);
-          expect(isWon(replay(c, a.moves))).toBe(true);
-          checked++;
-        }
+/** Paint pots, alone and with tints, layers, cracks and ice (bigger state spaces: fewer puzzles each). */
+const paintSpecs: Spec[] = [
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 6], shapes: { mono: 1, domino: 3, V3: 1 }, paints: [1, 3], orphans: [1, 2] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 2, domino: 3 }, paints: [1, 3], orphans: [0, 1], tints: [1, 3] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [3, 4], shapes: { mono: 2, domino: 3 }, paints: [1, 2], layered: [1, 1], orphans: [0, 1] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 2, domino: 3 }, paints: [1, 2], cracks: [1, 3], orphans: [1, 1] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 2, domino: 3, V3: 1 }, paints: [1, 2], ice: [1, 1], walls: [0, 1], orphans: [1, 2] },
+];
+
+function crossCheck(list: Spec[], perSpec: number, seed: number): number {
+  const rng = mulberry32(seed);
+  let checked = 0;
+  for (const spec of list) {
+    for (let i = 0; i < perSpec; i++) {
+      const p = construct(rng, spec);
+      const c = compile(p);
+      const ref = bfsPar(c);
+      if (ref === undefined) continue; // state space too big for the reference
+      const a = solve(c);
+      const b = solve(c, undefined, { noPrune: true });
+      if (spec.locks) expect(c.hasLocks || !p.gates.some((g) => g.lock !== undefined)).toBe(true);
+      expect(a.solvable).toBe(ref !== null);
+      expect(b.solvable).toBe(ref !== null);
+      if (ref !== null) {
+        expect(a.moves.length).toBe(ref);
+        expect(b.moves.length).toBe(ref);
+        expect(isWon(replay(c, a.moves))).toBe(true);
+        checked++;
       }
     }
-    expect(checked).toBeGreaterThan(60);
+  }
+  return checked;
+}
+
+describe('solver is exact', () => {
+  it('A* with pruning matches brute-force BFS on random small puzzles', () => {
+    expect(crossCheck(specs, 25, 1234)).toBeGreaterThan(60);
   }, 120_000);
+
+  it('... and with paint pots (a repaint may be followed by another drag of the same block)', () => {
+    expect(crossCheck(paintSpecs, 10, 4321)).toBeGreaterThan(20);
+  }, 180_000);
 });
 
 describe('dead ends', () => {

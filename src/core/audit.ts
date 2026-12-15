@@ -11,6 +11,7 @@
  *  - closing gate           -> never closes
  *  - tinted floor patch     -> plain floor (4-connected cells of one colour)
  *  - cracked floor patch    -> solid floor (4-connected cracks)
+ *  - paint pot              -> plain floor (4-connected cells of one colour)
  *  - layered block          -> replaced by a plain block of its core colour,
  *                              and (separately) of its shell colour
  *
@@ -25,7 +26,7 @@ import type { Puzzle } from './types';
 
 export interface Obstacle {
   name: string;
-  kind: 'wall' | 'axis' | 'ice' | 'layer' | 'shift' | 'lock' | 'plate' | 'close' | 'tint' | 'crack';
+  kind: 'wall' | 'axis' | 'ice' | 'layer' | 'shift' | 'lock' | 'plate' | 'close' | 'tint' | 'crack' | 'paint';
   variants: Puzzle[];
 }
 
@@ -152,6 +153,14 @@ export function listObstacles(p: Puzzle): Obstacle[] {
     if (!v.cracks.length) delete v.cracks;
     const [x, y] = cracks[grp[0]];
     obs.push({ name: `crack@${x},${y}`, kind: 'crack', variants: [v] });
+  }
+  const paints = p.paints ?? [];
+  for (const grp of patches(paints, (a, b) => a[2] === b[2])) {
+    const v = clonePuzzle(p);
+    v.paints = paints.filter((_, j) => !grp.includes(j));
+    if (!v.paints.length) delete v.paints;
+    const [x, y] = paints[grp[0]];
+    obs.push({ name: `paint@${x},${y}`, kind: 'paint', variants: [v] });
   }
   return obs;
 }

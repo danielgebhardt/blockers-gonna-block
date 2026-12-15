@@ -33,6 +33,10 @@ export interface Spec {
   tints?: [number, number];
   /** Cracked floor cells (collapse once a resting block moves off). */
   cracks?: [number, number];
+  /** Paint pot cells (a block that stops on one takes its colour). */
+  paints?: [number, number];
+  /** Blocks in a colour no gate has: they must be repainted to leave (needs paints). */
+  orphans?: [number, number];
   /** Extra gates beyond one per colour. */
   extraGates?: [number, number];
   maxGateLen?: number;
@@ -192,12 +196,16 @@ export function connected(p: Puzzle): boolean {
   return seen.size === cells.length;
 }
 
-/** Can a block of these cells/colour leave through some gate geometrically? */
+/** Colours a block of colour `color` could ever leave as: its own, or any paint pot's. */
+export const reachableColors = (p: Puzzle, color: number) => [color, ...(p.paints ?? []).map((t) => t[2])];
+
+/** Can a block of these cells/colour leave through some gate geometrically (after repainting, if pots exist)? */
 export function hasFittingGate(p: Puzzle, cells: Cells, color: number, axis?: Axis): boolean {
   const bw = Math.max(...cells.map((c) => c[0])) + 1;
   const bh = Math.max(...cells.map((c) => c[1])) + 1;
+  const cols = reachableColors(p, color);
   return p.gates.some((g) => {
-    if (!g.colors.includes(color)) return false;
+    if (!g.colors.some((c) => cols.includes(c))) return false;
     const vertical = g.side === 'N' || g.side === 'S';
     if (vertical && axis === 'h') return false;
     if (!vertical && axis === 'v') return false;
@@ -216,7 +224,7 @@ export function staticOk(p: Puzzle): boolean {
     const bh = Math.max(...b.cells.map((c) => c[1])) + 1;
     return b.colors.every((col) =>
       p.gates.some((g) => {
-        if (!g.colors.includes(col)) return false;
+        if (!g.colors.some((c) => reachableColors(p, col).includes(c))) return false;
         const vertical = g.side === 'N' || g.side === 'S';
         if (vertical) {
           if (b.axis === 'h' || g.len < bw) return false;
@@ -287,7 +295,7 @@ export function construct(rng: Rng, spec: Spec, sparse = false): Puzzle {
     if (p.blocks.length < (sparse ? 4 : spec.blocks[0])) continue;
     decorate(rng, p, spec, colors);
     normalisePlatesLocks(p);
-    if (!staticOk(p) || !tintsOk(p)) continue;
+    if (!staticOk(p) || !tintsOk(p) || !paintsOk(p)) continue;
     try {
       compile(p);
     } catch {
@@ -347,6 +355,14 @@ export function decorate(rng: Rng, p: Puzzle, spec: Spec, colors: number[]) {
   if (spec.cracks) {
     const n = randInt(rng, ...spec.cracks);
     for (let t = 0; t < 20 && (p.cracks?.length ?? 0) < n; t++) addCrack(rng, p);
+  }
+  if (spec.paints) {
+    const n = randInt(rng, ...spec.paints);
+    for (let t = 0; t < 20 && (p.paints?.length ?? 0) < n; t++) addPaint(rng, p, n - (p.paints?.length ?? 0));
+  }
+  if (spec.orphans && p.paints?.length) {
+    const n = randInt(rng, ...spec.orphans);
+    for (const i of shuffle(rng, p.blocks.map((_, k) => k)).slice(0, n)) orphan(rng, p, i);
   }
 }
 
@@ -408,6 +424,87 @@ export function addCrack(rng: Rng, p: Puzzle): boolean {
     return true;
   }
   return false;
+}
+
+/** Is (x, y) free floor for a pot: floor, no tint, crack, plate or pot, no block on it? */
+export function paintable(p: Puzzle, x: number, y: number, under = outerAt(p)): boolean {
+  if (x < 0 || y < 0 || x >= p.w || y >= p.h || p.grid[y][x] !== '.') return false;
+  const at = ([a, b]: number[]) => a === x && b === y;
+  if (p.tints?.some(at) || p.cracks?.some(at) || p.plates?.some(at) || p.paints?.some(at)) return false;
+  return !under.has(key(x, y));
+}
+
+/**
+ * Put a paint pot (1..min(2, room) cells in a line) in a colour some gate
+ * uses, on free floor. Pots of different colours must not be coverable by one
+ * block at once: compile() rejects that, so callers check paintsOk.
+ */
+export function addPaint(rng: Rng, p: Puzzle, room = 2, col?: number): boolean {
+  const cols = [...new Set(p.gates.flatMap((g) => g.colors))];
+  if (!cols.length) return false;
+  const colour = col ?? pick(rng, cols);
+  const under = outerAt(p);
+  for (let t = 0; t < 30; t++) {
+    let x = randInt(rng, 0, p.w - 1);
+    let y = randInt(rng, 0, p.h - 1);
+    if (!paintable(p, x, y, under)) continue;
+    const pots: [number, number, number][] = [...(p.paints ?? []), [x, y, colour]];
+    p.paints = pots;
+    const len = randInt(rng, 1, Math.max(1, Math.min(2, room)));
+    const [dx, dy] = rng() < 0.5 ? [1, 0] : [0, 1];
+    for (let k = 1; k < len; k++) {
+      x += dx;
+      y += dy;
+      if (!paintable(p, x, y, under)) break;
+      pots.push([x, y, colour]);
+    }
+    return true;
+  }
+  return false;
+}
+
+/** Colours a block may be given beyond the gate colours: those of blocks already orphaned. */
+export const orphanColors = (p: Puzzle) => {
+  const gate = new Set(p.gates.flatMap((g) => g.colors));
+  return [...new Set(p.blocks.map((b) => b.colors[0]).filter((c) => !gate.has(c)))];
+};
+
+/**
+ * Recolour block i (plain blocks only) to a colour no gate has, so it must be
+ * repainted to leave: the colour other orphans use, else a fresh one.
+ */
+export function orphan(rng: Rng, p: Puzzle, i: number): boolean {
+  const b = p.blocks[i];
+  if (b.colors.length > 1 || !p.paints?.length) return false;
+  const gate = new Set(p.gates.flatMap((g) => g.colors));
+  const have = orphanColors(p);
+  const fresh = [0, 1, 2, 3, 4, 5].filter((c) => !gate.has(c));
+  if (!have.length && !fresh.length) return false;
+  const col = have.length ? pick(rng, have) : pick(rng, fresh);
+  const old = b.colors[0];
+  b.colors = [col];
+  if (!hasFittingGate(p, b.cells, col, b.axis)) {
+    b.colors = [old];
+    return false;
+  }
+  return true;
+}
+
+/** Blocks whose colour no gate has (they need a repaint). */
+export const orphanCount = (p: Puzzle) => {
+  const gate = new Set(p.gates.flatMap((g) => g.colors));
+  return p.blocks.filter((b) => !gate.has(b.colors[0])).length;
+};
+
+/** Paint pots are legal: no block starts on one, no block can cover two colours (compile checks). */
+export function paintsOk(p: Puzzle): boolean {
+  if (!p.paints?.length) return true;
+  try {
+    compile(p);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** No block starts on floor tinted another colour. */
@@ -480,7 +577,7 @@ export function normalisePlatesLocks(p: Puzzle): Puzzle {
     p.plates = keep.map((k) => p.plates![k]);
     if (!p.plates.length) delete p.plates;
   }
-  // tints and cracks only on floor, one per cell; no crack on a tint or a plate
+  // tints, cracks and pots only on floor, one per cell; no crack on a tint or a plate, no pot on any of them
   if (p.tints) {
     const seen = new Set<string>();
     p.tints = p.tints.filter(([x, y]) => {
@@ -500,6 +597,16 @@ export function normalisePlatesLocks(p: Puzzle): Puzzle {
       return true;
     });
     if (!p.cracks.length) delete p.cracks;
+  }
+  if (p.paints) {
+    const bad = new Set([...(p.tints ?? []), ...(p.plates ?? []), ...(p.cracks ?? [])].map(([x, y]) => key(x, y)));
+    p.paints = p.paints.filter(([x, y]) => {
+      const k = key(x, y);
+      if (bad.has(k) || p.grid[y]?.[x] !== '.') return false;
+      bad.add(k);
+      return true;
+    });
+    if (!p.paints.length) delete p.paints;
   }
   return p;
 }

@@ -15,6 +15,7 @@ import {
   type IMove,
   type State,
   applyMove,
+  blockColor,
   checkMove,
   cloneState,
   compile,
@@ -26,6 +27,8 @@ import type { LevelDef } from './types';
 export interface MoveRecord {
   move: IMove;
   before: State;
+  /** The move repainted its block (on a paint pot): like a peel, that ends it. */
+  painted?: boolean;
 }
 
 export function starsFor(moves: number, par: number, usedUndo: boolean, usedHint: boolean): number {
@@ -63,30 +66,45 @@ export class Session {
    * Consecutive drags of the same block are one move: if the previous move
    * only repositioned this block, the drag extends that move (dragging it
    * back where it started cancels the move). A move ends when a block leaves
-   * or peels. Par is unaffected: one drag can always reach anywhere two
-   * consecutive drags of the same block could (nothing else moved; stopping
-   * on a crack in between only makes a hole).
+   * or peels, or when a block stops on a paint pot that changes its colour.
+   * Par is unaffected: one drag can always reach anywhere two consecutive
+   * drags of the same block could (nothing else moved; stopping on a crack in
+   * between only makes a hole) unless the first one repainted it, and that
+   * ends the move.
    */
   play(m: IMove): boolean {
     if (this.won || checkMove(this.c, this.state, m)) return false;
     const last = this.history[this.history.length - 1];
-    const extend = !!last && last.move.g < 0 && last.move.b === m.b;
-    if (extend) {
+    const before = this.state;
+    if (this.extends(m.b)) {
       last.move = m;
       this.state = applyMove(this.c, this.state, m);
+      last.painted = this.repainted(before, m);
       // back to where the move started: it never happened (unless a crack gave way meanwhile)
-      if (m.g < 0 && last.before.pos[m.b] === m.a && last.before.crumbled === this.state.crumbled) this.history.pop();
+      if (
+        m.g < 0 &&
+        last.before.pos[m.b] === m.a &&
+        last.before.crumbled === this.state.crumbled &&
+        last.before.paint[m.b] === this.state.paint[m.b]
+      )
+        this.history.pop();
       return true;
     }
     this.history.push({ move: m, before: cloneState(this.state) });
     this.state = applyMove(this.c, this.state, m);
+    this.history[this.history.length - 1].painted = this.repainted(before, m);
     return true;
+  }
+
+  /** Did reposition m (from state `before`) change its block's colour? */
+  private repainted(before: State, m: IMove): boolean {
+    return m.g < 0 && blockColor(this.c, before, m.b) !== blockColor(this.c, this.state, m.b);
   }
 
   /** Whether a drag of block b right now would extend the current move. */
   extends(b: number): boolean {
     const last = this.history[this.history.length - 1];
-    return !!last && last.move.g < 0 && last.move.b === b;
+    return !!last && last.move.g < 0 && last.move.b === b && !last.painted;
   }
 
   undo(): MoveRecord | null {

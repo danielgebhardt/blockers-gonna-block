@@ -82,6 +82,12 @@ export interface Puzzle {
    * collapses into a hole for good. Passing over one mid-drag is safe.
    */
   cracks?: [number, number][];
+  /**
+   * Paint pots [x, y, colour]: a block that ends a move resting on one takes
+   * that colour (its outer layer is repainted) and keeps it until it is
+   * repainted or the layer peels. Passing over one mid-drag does nothing.
+   */
+  paints?: [number, number, number][];
 }
 
 /**

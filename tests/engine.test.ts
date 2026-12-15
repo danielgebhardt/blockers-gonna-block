@@ -429,3 +429,121 @@ describe('cracked floor', () => {
     expect(c.hasCracks).toBe(true);
   });
 });
+
+describe('paint pots', () => {
+  const ONE1: [number, number][] = [[0, 0]];
+  // 4x1 corridor: red mono at x=0, a blue pot at x=2, a blue gate east. Red has no gate: it must be painted.
+  const p: Puzzle = {
+    w: 4,
+    h: 1,
+    grid: ['....'],
+    blocks: [{ cells: ONE1, x: 0, y: 0, colors: [0] }],
+    gates: [{ side: 'E', start: 0, len: 1, colors: [1] }],
+    paints: [[2, 0, 1]],
+  };
+  const lvl = (q: Puzzle) => ({ ...q, id: 't-01', index: 1, set: 1, pos: 1, name: 't', par: 1, solution: [], stats: {} }) as unknown as LevelDef;
+
+  it('a block that stops on a pot takes its colour; passing over does nothing', () => {
+    const c = compile(p);
+    expect(c.hasPaints).toBe(true);
+    expect(c.mayDeadEnd).toBe(true);
+    const over = applyMove(c, initialState(c), fromMove(c, { b: 0, x: 3, y: 0 }));
+    expect(over.paint[0]).toBe(-1);
+    const on = applyMove(c, initialState(c), fromMove(c, { b: 0, x: 2, y: 0 }));
+    expect(on.paint[0]).toBe(1);
+    // the paint stays when it moves on
+    const off = applyMove(c, on, fromMove(c, { b: 0, x: 3, y: 0 }));
+    expect(off.paint[0]).toBe(1);
+    expect(stateKey(c, off)).not.toBe(stateKey(c, over));
+    expect(checkMove(c, over, fromMove(c, { b: 0, x: 3, y: 0, g: 0 }))).toBe('gate colour does not match');
+    expect(isWon(applyMove(c, off, fromMove(c, { b: 0, x: 3, y: 0, g: 0 })))).toBe(true);
+  });
+
+  it('the solver paints a block that has no gate of its own (2 moves)', () => {
+    const c = compile(p);
+    const r = solve(c);
+    expect(r.solvable).toBe(true);
+    expect(r.moves.length).toBe(2);
+    expect(isWon(replay(c, r.moves))).toBe(true);
+    expect(solve(compile({ ...p, paints: undefined })).solvable).toBe(false);
+  });
+
+  it('a pot of the block’s own colour leaves it unpainted (normalised)', () => {
+    const c = compile({ ...p, paints: [[2, 0, 0]] });
+    const s = applyMove(c, initialState(c), fromMove(c, { b: 0, x: 2, y: 0 }));
+    expect(s.paint[0]).toBe(-1);
+  });
+
+  it('being repainted ends the move: the next drag of that block is a new move', () => {
+    const ses = new Session(lvl(p));
+    expect(ses.play({ b: 0, a: 1, g: -1 })).toBe(true); // plain step
+    expect(ses.play({ b: 0, a: 2, g: -1 })).toBe(true); // same move, ends on the pot
+    expect(ses.moves).toBe(1);
+    expect(ses.extends(0)).toBe(false);
+    expect(ses.play({ b: 0, a: 3, g: 0 })).toBe(true);
+    expect(ses.moves).toBe(2);
+    expect(ses.won).toBe(true);
+  });
+
+  it('a drag that comes back home unpainted cancels; one that got painted in between does not', () => {
+    const ses = new Session(lvl(p));
+    ses.play({ b: 0, a: 1, g: -1 });
+    ses.play({ b: 0, a: 0, g: -1 });
+    expect(ses.moves).toBe(0);
+    ses.play({ b: 0, a: 2, g: -1 }); // painted: move 1
+    ses.play({ b: 0, a: 0, g: -1 }); // a new move back home, still blue
+    expect(ses.moves).toBe(2);
+    expect(ses.state.paint[0]).toBe(1);
+  });
+
+  it('a peel takes the paint with the shell; a core uncovered on a pot is painted', () => {
+    const q: Puzzle = {
+      w: 3,
+      h: 1,
+      grid: ['...'],
+      blocks: [{ cells: ONE1, x: 0, y: 0, colors: [0, 2] }],
+      gates: [
+        { side: 'E', start: 0, len: 1, colors: [1] },
+        { side: 'W', start: 0, len: 1, colors: [3] },
+      ],
+      paints: [[1, 0, 1]],
+    };
+    const c = compile(q);
+    let s = applyMove(c, initialState(c), fromMove(c, { b: 0, x: 1, y: 0 })); // shell painted blue
+    expect(s.paint[0]).toBe(1);
+    s = applyMove(c, s, fromMove(c, { b: 0, x: 2, y: 0, g: 0 })); // shell leaves east
+    expect(s.layer[0]).toBe(1);
+    expect(s.paint[0]).toBe(-1); // green core, unpainted
+    // peel on the pot itself: the core comes out blue at once
+    const r: Puzzle = { ...q, w: 2, grid: ['..'], paints: [[1, 0, 1]], gates: [{ side: 'E', start: 0, len: 1, colors: [1] }] };
+    const cr = compile(r);
+    let t = applyMove(cr, initialState(cr), fromMove(cr, { b: 0, x: 1, y: 0 }));
+    t = applyMove(cr, t, fromMove(cr, { b: 0, x: 1, y: 0, g: 0 }));
+    expect(t.layer[0]).toBe(1);
+    expect(t.paint[0]).toBe(1);
+  });
+
+  it('paint lets a block onto floor tinted the new colour', () => {
+    const q: Puzzle = { ...p, w: 5, grid: ['.....'], paints: [[1, 0, 1]], tints: [[3, 0, 1]], gates: [{ side: 'E', start: 0, len: 1, colors: [1] }] };
+    const c = compile(q);
+    const s = initialState(c);
+    fillOccupancy(c, s);
+    expect(Array.from(reachable(c, s, 0))).not.toContain(3);
+    const t = applyMove(c, s, fromMove(c, { b: 0, x: 1, y: 0 }));
+    fillOccupancy(c, t);
+    expect(Array.from(reachable(c, t, 0))).toContain(3);
+  });
+
+  it('rejects ambiguous or unsupported layouts', () => {
+    expect(() => compile({ ...p, paints: [[0, 0, 1]] })).toThrow('block starts on paint');
+    const two: Puzzle = { ...p, blocks: [{ cells: I2H, x: 0, y: 0, colors: [0] }], paints: [[2, 0, 1], [3, 0, 2]] };
+    expect(() => compile(two)).toThrow('two paint colours');
+    expect(() => compile({ ...p, gates: [{ side: 'E', start: 0, len: 1, colors: [1], lock: 0 }] })).toThrow('padlocks');
+    expect(() => compile({ ...p, tints: [[2, 0, 1]] })).toThrow();
+  });
+
+  it('each pot patch is an obstacle', () => {
+    const q: Puzzle = { ...p, w: 6, grid: ['......'], paints: [[2, 0, 1], [3, 0, 1], [5, 0, 1]] };
+    expect(listObstacles(q).filter((o) => o.kind === 'paint').map((o) => o.name)).toEqual(['paint@2,0', 'paint@5,0']);
+  });
+});

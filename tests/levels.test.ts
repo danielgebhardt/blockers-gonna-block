@@ -55,7 +55,8 @@ describe.each(levels.map((l) => [l.id, l] as const))('level %s', (_id, l) => {
       expect(g.start).toBeGreaterThanOrEqual(0);
       expect(g.start + g.len).toBeLessThanOrEqual(sideLen(g.side));
     }
-    const used = new Set(l.blocks.flatMap((b) => b.colors));
+    // every gate colour is some block's (a paint pot's colour counts: any block can be repainted)
+    const used = new Set([...l.blocks.flatMap((b) => b.colors), ...(l.paints ?? []).map((t) => t[2])]);
     for (const g of l.gates) if (g.colors.length === 1) expect(used.has(g.colors[0])).toBe(true);
     expect(c.blocks.length).toBe(l.blocks.length);
   });

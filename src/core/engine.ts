@@ -24,6 +24,9 @@
  *  - Tinted floor only lets blocks of its colour onto it.
  *  - A cracked floor cell collapses into a hole once a block that was resting
  *    on it moves off or leaves (passing over it mid-drag is safe).
+ *  - A block that ends a move resting on a paint pot takes the pot's colour
+ *    until it is repainted or peels (passing over one mid-drag does nothing).
+ *    Being repainted ends the move, like a peel.
  *  - Clear every block to win.
  */
 import type { Axis, BlockDef, GateDef, Move, Puzzle, Side } from './types';
@@ -50,6 +53,8 @@ export interface CBlock {
   cellsAt: (Int16Array | null)[];
   /** Per anchor: geometrically possible exits (colour checked later). */
   exitsAt: (ExitOption[] | null)[];
+  /** Per anchor: colour of the paint pot(s) the block covers there, or -1. */
+  paintAt: Int8Array;
   start: number;
 }
 
@@ -77,11 +82,14 @@ export interface Compiled {
   crack: Int8Array;
   /** Cell index of each crack bit. */
   crackCells: Int16Array;
+  /** Per cell: paint pot colour, or -1. */
+  paint: Int8Array;
   hasLocks: boolean;
   hasPlates: boolean;
   hasClosing: boolean;
   hasTints: boolean;
   hasCracks: boolean;
+  hasPaints: boolean;
   /**
    * Whether a solvable position can become unsolvable (non-monotone gates,
    * tinted floor after a peel, cracked floor). Enables the in-game dead-end check.
@@ -114,6 +122,11 @@ export interface State {
   exits: number;
   /** Bitmask of cracked cells that have collapsed (bit k = Compiled.crackCells[k]). */
   crumbled: number;
+  /**
+   * Paint per block: the colour its current outer layer was repainted, or -1
+   * for its own colour. Never equal to the layer's own colour (normalised).
+   */
+  paint: Int8Array;
 }
 
 /** Internal move: anchor index, gate (-1 = plain reposition). */
@@ -222,6 +235,7 @@ export function compile(p: Puzzle): Compiled {
       ice: def.ice ?? 0,
       cellsAt,
       exitsAt,
+      paintAt: new Int8Array(size).fill(-1),
       start,
     };
   });
@@ -243,6 +257,35 @@ export function compile(p: Puzzle): Compiled {
     crack[ci] = k;
   });
   for (const [x, y] of p.plates ?? []) if (crack[y * w + x] >= 0) throw new Error('plate on a crack');
+  const paint = new Int8Array(size).fill(-1);
+  for (const [x, y, col] of p.paints ?? []) {
+    if (!floor(x, y)) throw new Error('paint off the floor');
+    if (!Number.isInteger(col) || col < 0 || col > 9) throw new Error('bad paint colour');
+    const ci = y * w + x;
+    if (paint[ci] >= 0) throw new Error('duplicate paint');
+    if (tint[ci] >= 0 || crack[ci] >= 0) throw new Error('paint on tinted or cracked floor');
+    if ((p.plates ?? []).some(([px, py]) => px === x && py === y)) throw new Error('paint on a plate');
+    paint[ci] = col;
+  }
+  if (p.paints?.length) {
+    // padlocks open by a block's final colour, which paint would make ambiguous
+    if (p.gates.some((g) => g.lock !== undefined)) throw new Error('paint and padlocks do not mix');
+    blocks.forEach((b) => {
+      for (let a = 0; a < size; a++) {
+        const cells = b.cellsAt[a];
+        if (!cells) continue;
+        let col = -1;
+        for (let k = 0; k < cells.length; k++) {
+          const pc = paint[cells[k]];
+          if (pc < 0) continue;
+          if (col >= 0 && pc !== col) throw new Error('a block can cover two paint colours at once');
+          col = pc;
+        }
+        b.paintAt[a] = col;
+      }
+      if (b.paintAt[b.start] >= 0) throw new Error('block starts on paint');
+    });
+  }
   blocks.forEach((b) => {
     const cells = b.cellsAt[b.start]!;
     for (let k = 0; k < cells.length; k++) {
@@ -294,16 +337,19 @@ export function compile(p: Puzzle): Compiled {
     tint,
     crack,
     crackCells,
+    paint,
     hasLocks: p.gates.some((g) => g.lock !== undefined),
     hasPlates: p.gates.some((g) => g.plate !== undefined),
     hasClosing: p.gates.some((g) => g.close !== undefined),
     hasTints: (p.tints?.length ?? 0) > 0,
     hasCracks: crackCells.length > 0,
+    hasPaints: (p.paints?.length ?? 0) > 0,
     nonMonotone: p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined || g.close !== undefined),
     mayDeadEnd:
       p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined || g.close !== undefined) ||
       crackCells.length > 0 ||
-      (p.tints?.length ?? 0) > 0,
+      (p.tints?.length ?? 0) > 0 ||
+      (p.paints?.length ?? 0) > 0,
     layered: blocks.some((b) => b.colors.length > 1),
     group,
     hasSymmetry,
@@ -320,18 +366,31 @@ export function initialState(c: Compiled): State {
     layer: new Uint8Array(c.blocks.length),
     exits: 0,
     crumbled: 0,
+    paint: new Int8Array(c.blocks.length).fill(-1),
   };
   c.blocks.forEach((b, i) => (s.pos[i] = b.start));
   return s;
 }
 
 export function cloneState(s: State): State {
-  return { pos: s.pos.slice(), layer: s.layer.slice(), exits: s.exits, crumbled: s.crumbled };
+  return { pos: s.pos.slice(), layer: s.layer.slice(), exits: s.exits, crumbled: s.crumbled, paint: s.paint.slice() };
 }
 
 export const isWon = (s: State) => s.pos.every((p) => p < 0);
 
-export const blockColor = (c: Compiled, s: State, i: number) => c.blocks[i].colors[s.layer[i]];
+/** Current outer colour of block i (its layer's own colour unless repainted). */
+export const blockColor = (c: Compiled, s: State, i: number) => (s.paint[i] >= 0 ? s.paint[i] : c.blocks[i].colors[s.layer[i]]);
+
+/**
+ * Paint of block i once it rests at anchor a with layer `layer`, given its
+ * paint before (`prev`; pass -1 after a peel, which takes the paint with the
+ * shell). Normalised: a pot of the layer's own colour gives -1.
+ */
+export function paintAfter(c: Compiled, i: number, a: number, layer: number, prev: number): number {
+  const p = c.blocks[i].paintAt[a];
+  if (p < 0) return prev;
+  return p === c.blocks[i].colors[layer] ? -1 : p;
+}
 
 export const gateColor = (c: Compiled, s: State, g: number) => {
   const cols = c.gates[g].colors;
@@ -392,7 +451,7 @@ export function reachable(c: Compiled, s: State, i: number): Int16Array {
   const stamp = ++c.stamp;
   const me = i + 1;
   const tint = c.hasTints ? c.tint : null;
-  const col = b.colors[s.layer[i]];
+  const col = blockColor(c, s, i);
   const fits = (a: number) => {
     const cells = b.cellsAt[a];
     if (!cells) return false;
@@ -552,12 +611,16 @@ export function applyMove(c: Compiled, s: State, m: IMove): State {
   }
   if (m.g < 0) {
     n.pos[m.b] = m.a;
+    if (c.hasPaints) n.paint[m.b] = paintAfter(c, m.b, m.a, s.layer[m.b], s.paint[m.b]);
   } else if (isFinalLayer(c, s, m.b)) {
     n.pos[m.b] = -1;
     n.exits++;
+    n.paint[m.b] = -1;
   } else {
     n.pos[m.b] = m.a;
     n.layer[m.b]++;
+    // the paint goes with the shell; a core uncovered on a pot is painted at once
+    n.paint[m.b] = c.hasPaints ? paintAfter(c, m.b, m.a, n.layer[m.b], -1) : -1;
   }
   return n;
 }
@@ -607,7 +670,8 @@ export function replay(c: Compiled, moves: Move[], from?: State): State {
 export function stateKey(c: Compiled, s: State): string {
   const n = s.pos.length;
   const codes = new Array<number>(n);
-  for (let i = 0; i < n; i++) codes[i] = s.pos[i] < 0 ? 0 : s.pos[i] * 4 + s.layer[i] + 1;
+  const P = c.hasPaints ? 11 : 1;
+  for (let i = 0; i < n; i++) codes[i] = s.pos[i] < 0 ? 0 : (s.pos[i] * 4 + s.layer[i]) * P + s.paint[i] + 2; // paint -1 when P = 1: the old codes
   if (c.hasSymmetry) {
     // sort codes within each symmetry group, keep group order stable
     const byGroup = new Map<number, number[]>();
@@ -641,7 +705,7 @@ export function dragPath(c: Compiled, s: State, i: number, to: number): number[]
   fillOccupancy(c, s);
   const b = c.blocks[i];
   const me = i + 1;
-  const col = b.colors[s.layer[i]];
+  const col = blockColor(c, s, i);
   const fits = (a: number) => {
     const cells = b.cellsAt[a];
     if (!cells) return false;
@@ -692,7 +756,7 @@ export function dragPath(c: Compiled, s: State, i: number, to: number): number[]
  */
 export function relaxedClear(c: Compiled, s: State): boolean {
   const B = c.blocks.length;
-  const t: State = { pos: s.pos.slice(), layer: s.layer, exits: s.exits, crumbled: s.crumbled };
+  const t: State = { pos: s.pos.slice(), layer: s.layer, exits: s.exits, crumbled: s.crumbled, paint: s.paint };
   fillOccupancy(c, t);
   let alive = 0;
   for (let i = 0; i < B; i++) if (t.pos[i] >= 0) alive++;
@@ -701,7 +765,7 @@ export function relaxedClear(c: Compiled, s: State): boolean {
     changed = false;
     for (let i = 0; i < B; i++) {
       if (t.pos[i] < 0 || c.blocks[i].ice > t.exits) continue;
-      const col = c.blocks[i].colors[t.layer[i]];
+      const col = blockColor(c, t, i);
       const r = reachable(c, t, i);
       let ok = false;
       for (let k = 0; k < r.length && !ok; k++) {

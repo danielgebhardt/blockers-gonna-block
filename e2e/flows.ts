@@ -3,6 +3,7 @@
  *  - undo restores the board and costs a star
  *  - a hint shows the next optimal move and costs a star
  *  - walking into a dead end (found by the solver) triggers the "stuck" warning
+ *  - stopping on a paint pot repaints the block and ends the move; undo takes the paint back
  * Saves screenshots to e2e/shots/flow-*.png.
  *
  *   npx tsx e2e/flows.ts
@@ -12,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type CDPSession, type Page, chromium, devices } from 'playwright';
 import { build, preview } from 'vite';
-import { applyMove, compile, fromMove, initialState, legalMoves, toMove } from '../src/core/engine';
+import { applyMove, compile, fromMove, initialState, legalMoves, replay, toMove } from '../src/core/engine';
 import { solve } from '../src/core/solver';
 import type { LevelDef, Move, Side } from '../src/core/types';
 
@@ -167,6 +168,43 @@ async function main() {
       break;
     }
     check(stuckTested, 'found a shifting-gate level with a dead end to test');
+    // --- paint pots: a repaint ends the move, undo takes it back
+    const paintLvl = levels.find((l) => l.paints?.length);
+    if (paintLvl) {
+      const lvl = paintLvl;
+      const c = compile(lvl);
+      // the first solution move that repaints its block
+      let s = initialState(c);
+      let k = 0;
+      for (; k < lvl.solution.length; k++) {
+        const t = applyMove(c, s, fromMove(c, lvl.solution[k]));
+        if (lvl.solution[k].g === undefined && t.paint[lvl.solution[k].b] !== s.paint[lvl.solution[k].b]) break;
+        s = t;
+      }
+      check(k < lvl.solution.length, `level ${lvl.index}: its solution repaints a block (move ${k + 1})`);
+      const pm = lvl.solution[k];
+      const after = replay(c, lvl.solution.slice(0, k + 1));
+      const again = legalMoves(c, after).find((m) => m.b === pm.b && m.g < 0);
+      const { page, cdp } = await open(ctx, url, lvl.index);
+      for (const m of lvl.solution.slice(0, k)) await drag(page, cdp, lvl, m);
+      const before = (await info(page)).paint[pm.b];
+      await drag(page, cdp, lvl, pm);
+      let i = await info(page);
+      check(i.moves === k + 1 && i.paint[pm.b] === after.paint[pm.b] && i.paint[pm.b] !== before, 'stopping on a pot repaints the block');
+      await page.screenshot({ path: join(shots, 'flow-paint.png') });
+      if (again) {
+        await drag(page, cdp, lvl, toMove(c, again));
+        i = await info(page);
+        check(i.moves === k + 2, 'the next drag of a repainted block is a new move');
+        await tap(page, cdp, i.buttons.undo[0], i.buttons.undo[1]);
+        await page.waitForTimeout(300);
+      }
+      await tap(page, cdp, i.buttons.undo[0], i.buttons.undo[1]);
+      await page.waitForTimeout(300);
+      i = await info(page);
+      check(i.moves === k && i.paint[pm.b] === before, 'undo takes the paint back');
+      await page.close();
+    }
   } catch (e) {
     ok = false;
     console.log('✗ ' + (e as Error).message);

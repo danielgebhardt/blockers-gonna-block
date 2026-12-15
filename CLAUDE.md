@@ -67,7 +67,7 @@ Read `README.md` for the rules, layout and level pipeline.
   - `slots.ts` has `SPEC_OVERRIDES` for `shift-20`, `plates-25`, `close-08`, `close-09`, `crack-25` and `crack-30`.
 - `scripts/freeze.ts '<regex>'` pins level hashes in `src/levels/levels.lock.json`.
 - `scripts/repair.ts` strips decorative obstacles from existing candidates.
-- `e2e/play.ts <numbers> [--shots a,b]`: Playwright at Pixel 7 size with real CDP touch drags. It asserts that each level clears in exactly par.
+- `e2e/play.ts <numbers> [--shots a,b]`: Playwright at Pixel 7 size with real CDP touch drags. It asserts that each level clears in exactly par. On a set's first level it waits for the tip to really open before closing it (scene time lags in software GL, and closing early cancels the tip unseen, which is how the 221 tip crash slipped through). Exits 1 if any level fails.
 - `e2e/flows.ts`: tests merged moves, undo, hint and the stuck warning.
 - `e2e/tips.ts [--shots]`: opens each set's first level with a fresh save and checks the "New: <set>" tip opens without errors and the game loop keeps running. A new set needs an emblem in `drawSetEmblem` (`src/game/draw.ts`), shared by the tip and the set overview; `tests/emblems.test.ts` checks every set has one.
 - For Playwright, use `executablePath /opt/pw-browsers/chromium` if it exists.

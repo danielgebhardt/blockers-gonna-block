@@ -124,14 +124,22 @@ async function main() {
     if (process.env.E2E_DEBUG) console.log('open', url, lvl.index);
     await page.goto(`${url}?level=${lvl.index}`);
     await page.waitForFunction(() => (window as any).__bgb?.play?.info().index > 0, null, { timeout: 15000 });
-    await page.waitForTimeout(500);
     const shoot = shotSet.has(lvl.index);
-    if (shoot && lvl.tip) await page.screenshot({ path: join(shotsDir, `L${String(lvl.index).padStart(2, '0')}-tip.png`) });
-    await page.evaluate(() => (window as any).__bgb.play.closeOverlay());
-    if (shoot) await page.screenshot({ path: join(shotsDir, `L${String(lvl.index).padStart(2, '0')}-start.png`) });
     const cdp = await ctx.newCDPSession(page);
     const t0 = Date.now();
     try {
+      if (lvl.tip) {
+        // Wait for the "New: <set>" tip to really open before closing it. Its timer runs on
+        // scene time, which lags far behind in software GL, and closeOverlay() cancels it:
+        // a fixed 500 ms wait closed it unseen, so a crash in the tip went unnoticed (221).
+        const opened = await page
+          .waitForFunction(() => (window as any).__bgb.play.info().overlay === true, null, { timeout: 8000 })
+          .then(() => true, () => false);
+        if (!opened) throw new Error(`tip did not open${errors.length ? ': ' + errors.join('; ') : ''}`);
+        if (shoot) await page.screenshot({ path: join(shotsDir, `L${String(lvl.index).padStart(2, '0')}-tip.png`) });
+      } else await page.waitForTimeout(500);
+      await page.evaluate(() => (window as any).__bgb.play.closeOverlay());
+      if (shoot) await page.screenshot({ path: join(shotsDir, `L${String(lvl.index).padStart(2, '0')}-start.png`) });
       for (let k = 0; k < lvl.solution.length; k++) {
         await dragMove(page, cdp, lvl, lvl.solution[k]);
         const now = await waitIdle(page);
@@ -155,11 +163,8 @@ async function main() {
   }
   await browser.close();
   await server.close();
-  process.exit(0);
-  if (failures) {
-    console.log(`${failures} level(s) failed`);
-    process.exit(1);
-  }
+  if (failures) console.log(`${failures} level(s) failed`);
+  process.exit(failures ? 1 : 0);
 }
 
 main();

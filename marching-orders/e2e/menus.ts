@@ -1,0 +1,22 @@
+/** Screenshots of the title screen and the album: npx tsx e2e/menus.ts */
+import { mkdirSync } from 'node:fs';
+import { chromium, devices } from 'playwright';
+const url = process.argv[2] ?? 'http://localhost:4173/';
+mkdirSync('e2e/shots', { recursive: true });
+const browser = await chromium.launch();
+const page = await (await browser.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 2 })).newPage();
+const errors: string[] = [];
+page.on('pageerror', (e) => errors.push(String(e)));
+await page.goto(url);
+await page.waitForTimeout(6000);
+await page.screenshot({ path: 'e2e/shots/title.png' });
+await page.getByText('Picnic album').click();
+await page.waitForTimeout(500);
+await page.screenshot({ path: 'e2e/shots/album.png' });
+await page.goto(url + '?all');
+await page.getByText('Picnic album').click();
+await page.waitForTimeout(500);
+await page.screenshot({ path: 'e2e/shots/album-all.png', fullPage: true });
+await page.getByText('Settings').count();
+console.log(errors.length ? errors.join('\n') : 'no page errors');
+await browser.close();

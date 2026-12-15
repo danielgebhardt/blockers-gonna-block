@@ -7,12 +7,13 @@ export interface Save {
   best: Record<string, number>;
   sound: boolean;
   haptics: boolean;
+  symbols: boolean;
 }
 
 const KEY = 'marching-orders-save';
 
 export function loadSave(): Save {
-  const blank: Save = { v: 1, stars: {}, best: {}, sound: true, haptics: true };
+  const blank: Save = { v: 1, stars: {}, best: {}, sound: true, haptics: true, symbols: false };
   try {
     const raw = storeGet(KEY);
     if (!raw) return blank;

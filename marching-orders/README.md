@@ -29,7 +29,7 @@ iPhone/iPad (Safari: Share, then **Add to Home Screen**) and Android (Chrome:
 ## Tech
 
 - TypeScript + Vite, drawn with plain **Canvas 2D**: no game engine. The whole
-  game is about 45 KB of JavaScript (~17 KB gzipped). Menus and dialogs are
+  game is about 42 KB of JavaScript (16 KB gzipped). Menus and dialogs are
   HTML/CSS over the canvas.
 - No image or audio files: ants and crumbs are canvas paths (`src/game/draw.ts`),
   sounds are synthesised with WebAudio (`src/game/audio.ts`), and the app icons

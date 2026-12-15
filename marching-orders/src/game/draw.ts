@@ -12,6 +12,50 @@ const lum = (hex: string) => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
+let symbols = false;
+/** Draw a shape on every crumb and ant, so colours don't rely on hue alone. */
+export const setSymbols = (on: boolean) => (symbols = on);
+
+/** One shape per crumb colour, centred on (x, y), about 2r across. */
+export function glyph(ctx: Ctx, c: Crumb, x: number, y: number, r: number, fill: string) {
+  const i = CRUMBS.indexOf(c);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = fill;
+  ctx.lineWidth = Math.max(1.5, r * 0.45);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  const poly = (n: number, rot: number, rr = r) => {
+    for (let k = 0; k < n; k++) {
+      const a = rot + (k / n) * Math.PI * 2;
+      ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+    }
+    ctx.closePath();
+  };
+  switch (i) {
+    case 0: ctx.arc(0, 0, r * 0.85, 0, Math.PI * 2); ctx.fill(); break; // red: dot
+    case 1: poly(3, -Math.PI / 2, r * 1.05); ctx.fill(); break; // orange: triangle
+    case 2: // yellow: star
+      for (let k = 0; k < 10; k++) {
+        const a = -Math.PI / 2 + (k / 10) * Math.PI * 2;
+        const rr = k % 2 ? r * 0.45 : r * 1.1;
+        ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr);
+      }
+      ctx.closePath();
+      ctx.fill();
+      break;
+    case 3: poly(4, 0, r * 1.05); ctx.fill(); break; // green: diamond
+    case 4: ctx.rect(-r * 0.8, -r * 0.8, r * 1.6, r * 1.6); ctx.fill(); break; // blue: square
+    case 5: ctx.moveTo(-r, 0); ctx.lineTo(r, 0); ctx.moveTo(0, -r); ctx.lineTo(0, r); ctx.stroke(); break; // purple: plus
+    case 6: ctx.arc(0, 0, r * 0.75, 0, Math.PI * 2); ctx.stroke(); break; // pink: ring
+    case 7: ctx.moveTo(-r, 0); ctx.lineTo(r, 0); ctx.stroke(); break; // cream: bar
+    case 8: ctx.moveTo(-r * 0.8, -r * 0.8); ctx.lineTo(r * 0.8, r * 0.8); ctx.moveTo(r * 0.8, -r * 0.8); ctx.lineTo(-r * 0.8, r * 0.8); ctx.stroke(); break; // brown: cross
+    case 9: poly(6, 0, r); ctx.fill(); break; // charcoal: hexagon
+  }
+  ctx.restore();
+}
+
 export const textOn = (c: Crumb) => (lum(c.base) > 0.62 ? INK : '#FFFFFF');
 
 export function rrect(ctx: Ctx, x: number, y: number, w: number, h: number, r: number) {
@@ -45,6 +89,7 @@ export function drawCrumb(ctx: Ctx, x: number, y: number, s: number, c: Crumb, s
   rrect(ctx, x0 + w * 0.16, y0 + w * 0.12, w * 0.34, w * 0.16, w * 0.08);
   ctx.fill();
   ctx.globalAlpha /= 0.85;
+  if (symbols && w >= 9) glyph(ctx, c, cx, y0 + w * 0.48, w * 0.2, c.dark);
 }
 
 /**
@@ -151,6 +196,20 @@ export function drawAnt(
     ctx.strokeText(label, ax, ay + 0.5);
     ctx.fillStyle = textOn(c);
     ctx.fillText(label, ax, ay + 0.5);
+  }
+  if (symbols && CRUMBS.includes(c)) {
+    // a badge on the head, which stays clear of the number
+    const hx = x + Math.cos(angle) * 0.25 * L;
+    const hy = y + Math.sin(angle) * 0.25 * L;
+    const r = Math.max(6, 0.15 * L);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(hx, hy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    glyph(ctx, c, hx, hy, r * 0.55, c.dark);
   }
 }
 

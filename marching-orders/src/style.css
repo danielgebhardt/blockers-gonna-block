@@ -35,7 +35,7 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .chip[disabled] { opacity: 0.45; }
 .chip[aria-pressed='true'] { background: #ffe08a; }
 .chip .dot { position: absolute; }
-.title { flex: 1; text-align: center; color: #fff; text-shadow: 0 2px 0 rgba(30, 60, 20, 0.5); line-height: 1.1; pointer-events: none; }
+.title { flex: 1; min-width: 0; text-align: center; color: #fff; text-shadow: 0 2px 0 rgba(30, 60, 20, 0.5); line-height: 1.1; pointer-events: none; }
 .title b { display: block; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 800; }
 .title span { font-size: 13px; font-weight: 700; opacity: 0.92; }
 
@@ -92,6 +92,13 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .toggle button::after { content: ''; position: absolute; top: 4px; left: 4px; width: 28px; height: 28px; border-radius: 14px; background: #fff; transition: left 0.2s; }
 .toggle button[aria-pressed='true'] { background: var(--grass); }
 .toggle button[aria-pressed='true']::after { left: 32px; }
+@media (max-width: 380px) {
+  .chip { width: 40px; height: 40px; }
+  .chip svg { width: 21px; height: 21px; }
+  .bar { gap: 4px; padding-left: 6px; padding-right: 6px; }
+  .title b { font-size: 16px; }
+  .title span { font-size: 12px; }
+}
 @keyframes fade { from { opacity: 0; } }
 @keyframes pop { from { transform: scale(0.7); opacity: 0; } }
 @keyframes star { from { transform: scale(0) rotate(-40deg); } }

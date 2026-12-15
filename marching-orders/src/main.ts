@@ -1,7 +1,7 @@
 import { stars } from './core/game';
 import type { LevelDef } from './core/types';
 import { setSound, sfx, unlockAudio } from './game/audio';
-import { thumbnail } from './game/draw';
+import { setSymbols, thumbnail } from './game/draw';
 import { LEVELS } from './game/levels';
 import { setHaptics } from './game/platform';
 import { PlayView } from './game/play';
@@ -16,6 +16,7 @@ const ui = document.getElementById('ui')!;
 const save = loadSave();
 setSound(save.sound);
 setHaptics(save.haptics);
+setSymbols(save.symbols);
 
 const ICON = {
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="#3b2416" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
@@ -154,16 +155,18 @@ function showSettings() {
     <h2>Settings</h2>
     <div class="toggle">Sound <button aria-pressed="${save.sound}" data-k="sound" aria-label="Sound"></button></div>
     <div class="toggle">Vibration <button aria-pressed="${save.haptics}" data-k="haptics" aria-label="Vibration"></button></div>
+    <div class="toggle">Colour symbols <button aria-pressed="${save.symbols}" data-k="symbols" aria-label="Colour symbols"></button></div>
     <p style="font-size:13px;opacity:.7;margin:10px 0 14px">Install it: in Safari tap Share, then Add to Home Screen.</p>
     <div class="col"><button class="btn small go" data-a="ok">Done</button></div>
   </div></div>`);
   veil.querySelectorAll<HTMLButtonElement>('[data-k]').forEach((b) =>
     b.addEventListener('click', () => {
-      const k = b.dataset.k as 'sound' | 'haptics';
+      const k = b.dataset.k as 'sound' | 'haptics' | 'symbols';
       save[k] = !save[k];
       b.setAttribute('aria-pressed', String(save[k]));
       setSound(save.sound);
       setHaptics(save.haptics);
+      setSymbols(save.symbols);
       writeSave(save);
       sfx.button();
     }),

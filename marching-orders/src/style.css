@@ -26,16 +26,17 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 
 /* top bar over the lawn */
 .bar { position: absolute; left: 0; right: 0; top: 0; padding: calc(var(--st) + 8px) 10px 0; display: flex;
-  align-items: center; gap: 8px; pointer-events: none; }
+  align-items: center; gap: 6px; pointer-events: none; }
 .bar > * { pointer-events: auto; }
 .chip { width: 44px; height: 44px; border-radius: 22px; background: var(--cream); display: grid; place-items: center;
   box-shadow: 0 3px 0 rgba(59, 36, 22, 0.35); flex: none; transition: transform 0.08s; }
 .chip:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(59, 36, 22, 0.35); }
 .chip svg { width: 24px; height: 24px; }
 .chip[disabled] { opacity: 0.45; }
+.chip[aria-pressed='true'] { background: #ffe08a; }
 .chip .dot { position: absolute; }
 .title { flex: 1; text-align: center; color: #fff; text-shadow: 0 2px 0 rgba(30, 60, 20, 0.5); line-height: 1.1; pointer-events: none; }
-.title b { display: block; font-size: 19px; font-weight: 800; }
+.title b { display: block; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 800; }
 .title span { font-size: 13px; font-weight: 700; opacity: 0.92; }
 
 .tip { position: absolute; left: 50%; transform: translateX(-50%); width: min(92vw, 420px);

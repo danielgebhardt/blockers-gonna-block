@@ -18,7 +18,7 @@
 import { EMPTY, type Geometry, firstVisible, geometry, lap, parseArt } from './board';
 import type { LevelDef, Squad } from './types';
 
-export const GAP = 2;
+export const GAP = 3;
 
 export interface Runner {
   id: number;

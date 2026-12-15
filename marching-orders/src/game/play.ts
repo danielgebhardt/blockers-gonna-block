@@ -2,7 +2,7 @@
  * The play field: lawn, plate, trail and the anthill below ground. Owns a
  * Game, steps it on a fixed clock and animates everything in between.
  */
-import { EMPTY, type Geometry } from '../core/board';
+import { EMPTY, type Geometry, firstVisible } from '../core/board';
 import { Game, type GameEvent, type Runner } from '../core/game';
 import type { LevelDef } from '../core/types';
 import { sfx as SFX } from './audio';
@@ -33,7 +33,11 @@ interface Vis {
   /** Where it set off from when tapped, and when. */
   from?: Pt;
   sent?: number;
+  /** Crumbs carried this trip: each one rides on a little follower ant. */
+  carried?: number;
 }
+
+const MAX_FOLLOWERS = 3;
 
 interface Flight {
   c: number;
@@ -368,6 +372,7 @@ export class PlayView {
         case 'rest': {
           const v = this.vis.get(e.id);
           if (v) {
+            v.carried = 0; // unloads at home before resting
             const p = this.L.slots[e.slot];
             v.tween = { pts: [{ x: v.x, y: v.y }, this.L.door, { x: p.x, y: p.y }], t0: this.now, dur: 0.45, kind: 'rest' };
           }
@@ -444,6 +449,7 @@ export class PlayView {
     ctx.save();
     if (this.shake > 0) ctx.translate(Math.sin(this.now * 60) * 6 * this.shake, 0);
     ctx.drawImage(this.bg!, 0, 0, L.W, L.H);
+    this.drawSight();
     this.drawCrumbs();
     this.drawNest();
     this.drawSlots();
@@ -617,6 +623,38 @@ export class PlayView {
     ctx.fill();
   }
 
+  /** Each marching squad's line of sight, from the trail to the first crumb. */
+  private drawSight() {
+    const { ctx } = this;
+    const { cs } = this.L;
+    const frac = Math.min(1, this.acc / STEP);
+    const st = this.geo.stations;
+    for (const r of this.game.trail) {
+      const k = Math.round(r.pos - 1 + frac);
+      if (k < 0 || k >= st.length) continue;
+      const s = st[k];
+      const i = firstVisible(this.game.cells, s);
+      const far = i >= 0 ? this.cellPt(i) : this.cellPt(s.line[s.line.length - 1]);
+      const near = this.cellPt(s.line[0]);
+      const col = crumb(r.c);
+      const x0 = Math.min(near.x, far.x) - cs * 0.42;
+      const y0 = Math.min(near.y, far.y) - cs * 0.42;
+      const x1 = Math.max(near.x, far.x) + cs * 0.42;
+      const y1 = Math.max(near.y, far.y) + cs * 0.42;
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = col.base;
+      rrect(ctx, x0, y0, x1 - x0, y1 - y0, cs * 0.3);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      if (i >= 0 && this.game.cells[i] === r.c) {
+        ctx.strokeStyle = col.light;
+        ctx.lineWidth = 3;
+        rrect(ctx, far.x - cs * 0.5, far.y - cs * 0.5, cs, cs, cs * 0.25);
+        ctx.stroke();
+      }
+    }
+  }
+
   private drawCrumbs() {
     const { ctx } = this;
     const { cs } = this.L;
@@ -645,13 +683,19 @@ export class PlayView {
         ctx.globalAlpha = 1;
       }
       if (squads.length > t.rows) {
+        // a little tag in the tunnel wall: how many more are queued below
         const more = squads.length - t.rows;
-        const y = t.top + t.rows * t.rowH + 2;
-        ctx.font = '800 13px ui-rounded, system-ui, sans-serif';
+        const x = t.x + t.w / 2 - 4;
+        const y = t.top + (t.rows - 0.5) * t.rowH + 6;
+        ctx.font = '800 12px ui-rounded, system-ui, sans-serif';
+        const tw = ctx.measureText(`+${more}`).width + 10;
+        ctx.fillStyle = 'rgba(255,240,210,0.92)';
+        rrect(ctx, x - tw / 2, y - 9, tw, 18, 9);
+        ctx.fill();
+        ctx.fillStyle = INK;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillStyle = 'rgba(255,240,210,0.85)';
-        ctx.fillText(`+${more}`, t.x, y);
+        ctx.fillText(`+${more}`, x, y + 0.5);
       }
       if (!squads.length) {
         ctx.font = '800 13px ui-rounded, system-ui, sans-serif';
@@ -729,6 +773,14 @@ export class PlayView {
       this.colours.set(r.id, r.c);
       const p = this.trailPt(r.pos - 1 + frac);
       face(v, p.x, p.y);
+      const m = Math.min(v.carried ?? 0, MAX_FOLLOWERS);
+      for (let k = m; k >= 1; k--) {
+        const q = r.pos - 1 + frac - this.followGap(k) / L.cs;
+        if (q < -1) continue;
+        const a = this.trailPt(q);
+        const b = this.trailPt(Math.min(q + 0.05, this.geo.stations.length - 1));
+        this.drawFollower(a.x, a.y, Math.atan2(b.y - a.y, b.x - a.x) || v.angle, r.c, v.phase - k * 1.7);
+      }
       draw(r, v, L.antLen);
     }
     // full squads leaving for home
@@ -745,9 +797,31 @@ export class PlayView {
       }
       this.tweenTo(v);
       r.c = this.findColour(r.id);
+      const m = Math.min(v.carried ?? 0, MAX_FOLLOWERS);
+      ctx.globalAlpha = 1 - k * k;
+      for (let j = m; j >= 1; j--) {
+        const d = this.followGap(j);
+        this.drawFollower(v.x - Math.cos(v.angle) * d, v.y - Math.sin(v.angle) * d, v.angle, r.c, v.phase - j * 1.7);
+      }
+      ctx.globalAlpha = 1;
       draw(r, v, L.antLen, 1 - k * k, 1 + 0.4 * Math.sin(k * Math.PI));
       return true;
     });
+  }
+
+  /** Pixels from the leader to its k-th follower. */
+  private followGap(k: number) {
+    const f = this.L.antLen * 0.62;
+    return this.L.antLen * 0.5 + f * 0.45 + (k - 1) * f * 0.9;
+  }
+
+  /** A small worker ant carrying one crumb on its back. */
+  private drawFollower(x: number, y: number, angle: number, c: number, phase: number) {
+    const { ctx, L } = this;
+    const len = L.antLen * 0.62;
+    drawAnt(ctx, x, y, angle, len, crumb(c), phase);
+    const s = Math.max(7, L.cs * 0.46);
+    drawCrumb(ctx, x - Math.cos(angle) * len * 0.18 - s / 2, y - Math.sin(angle) * len * 0.18 - s / 2 - 2, s, crumb(c));
   }
 
   /** Move v along its tween; true when finished. */
@@ -778,7 +852,10 @@ export class PlayView {
       const k = (this.now - f.t0) / f.dur;
       const v = this.vis.get(f.to) ?? this.leaving.find((l) => l.r.id === f.to)?.v;
       if (v) f.last = { x: v.x, y: v.y };
-      if (k >= 1) return false;
+      if (k >= 1) {
+        if (v) v.carried = (v.carried ?? 0) + 1;
+        return false;
+      }
       const e = k * k;
       const x = f.from.x + (f.last.x - f.from.x) * e;
       const y = f.from.y + (f.last.y - f.from.y) * e - Math.sin(k * Math.PI) * L.cs * 0.6;

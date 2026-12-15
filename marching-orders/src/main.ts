@@ -8,7 +8,7 @@ import { PlayView } from './game/play';
 import { isOpen, loadSave, writeSave } from './game/save';
 
 const params = new URLSearchParams(location.search);
-const ALL = params.has('all');
+const ALL = params.has('all') || location.hash === '#all';
 const SPEED = Number(params.get('speed') || 1);
 
 const canvas = document.getElementById('stage') as HTMLCanvasElement;
@@ -21,6 +21,7 @@ const ICON = {
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="#3b2416" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>',
   retry: '<svg viewBox="0 0 24 24" fill="none" stroke="#3b2416" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v5h5"/></svg>',
   hint: '<svg viewBox="0 0 24 24" fill="none" stroke="#3b2416" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z" fill="#ffe08a"/></svg>',
+  fast: '<svg viewBox="0 0 24 24" fill="#3b2416"><path d="M3 6l8 6-8 6zM12 6l8 6-8 6z"/></svg>',
   gear: '<svg viewBox="0 0 24 24" fill="none" stroke="#3b2416" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg>',
 };
 
@@ -35,6 +36,7 @@ const starStr = (n: number, total = 3) => '<i>★</i>'.repeat(n) + '★'.repeat(
 let view: PlayView;
 let current = -1; // level index, -1 on menus
 let hintsUsed = 0;
+let fast = false;
 let tipEl: HTMLElement | null = null;
 let worker: Worker | null = null;
 
@@ -49,13 +51,17 @@ function frame(t: number) {
   requestAnimationFrame(frame);
 }
 
-window.addEventListener('resize', () => view.resize());
+window.addEventListener('resize', () => {
+  view.resize();
+  if (tipEl) placeTip(tipEl);
+});
 canvas.addEventListener('pointerdown', (e) => {
   unlockAudio();
   if (current < 0) return;
   view.tap(e.clientX, e.clientY);
 });
-document.addEventListener('pointerdown', unlockAudio, { capture: true });
+// iOS only lets audio start inside certain gestures; try them all
+for (const ev of ['pointerdown', 'touchend', 'click'] as const) document.addEventListener(ev, unlockAudio, { capture: true });
 
 // ---------- screens
 
@@ -179,11 +185,12 @@ function startLevel(i: number) {
     onJam: () => showJam(),
     onStuck: () => showStuck(),
   });
-  view.speed = SPEED;
+  view.speed = SPEED * (fast ? 2.2 : 1);
   clearUI();
   const bar = h(`<div class="bar">
     <button class="chip" data-a="back" aria-label="Back to album">${ICON.back}</button>
     <div class="title"><b>${i + 1}. ${esc(lv.name)}</b><span data-k="taps"></span></div>
+    <button class="chip" data-a="fast" aria-label="Fast ants" aria-pressed="${fast}">${ICON.fast}</button>
     <button class="chip" data-a="hint" aria-label="Hint">${ICON.hint}</button>
     <button class="chip" data-a="retry" aria-label="Start again">${ICON.retry}</button>
   </div>`);
@@ -196,6 +203,13 @@ function startLevel(i: number) {
     startLevel(i);
   });
   bar.querySelector('[data-a=hint]')!.addEventListener('click', () => askHint());
+  const fastBtn = bar.querySelector<HTMLButtonElement>('[data-a=fast]')!;
+  fastBtn.addEventListener('click', () => {
+    fast = !fast;
+    fastBtn.setAttribute('aria-pressed', String(fast));
+    view.speed = SPEED * (fast ? 2.2 : 1);
+    sfx.button();
+  });
   ui.append(bar);
   if (lv.tip) {
     tipEl = h(`<div class="tip">${esc(lv.tip)}</div>`);
@@ -347,7 +361,14 @@ requestAnimationFrame((t) => {
   frame(t);
 });
 
-if (import.meta.env.PROD && 'serviceWorker' in navigator && !params.has('nosw')) {
+const framed = (() => {
+  try {
+    return window.top !== window;
+  } catch {
+    return true;
+  }
+})();
+if (import.meta.env.PROD && 'serviceWorker' in navigator && !framed && !params.has('nosw')) {
   window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 }
 

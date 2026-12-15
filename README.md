@@ -12,12 +12,12 @@ An original sliding-block puzzle for Android and iOS. Drag coloured blocks aroun
 
 ## Rules
 
-- A dragged block follows your finger cell by cell, in any direction and around corners, until other blocks or walls stop it. Dragging the same block again counts as the same move; a move ends when you drag a different block, or when a block leaves or peels. Dragging a block straight back to where it started cancels the move.
+- A dragged block follows your finger cell by cell, in any direction and around corners, until other blocks or walls stop it. Dragging the same block again counts as the same move; a move ends when you drag a different block, or when a block leaves, peels or is repainted. Dragging a block straight back to where it started cancels the move.
 - A block leaves when you push it against a gate of the same colour whose opening covers the block's whole width along that edge.
 - Clear every block. There is no timer. Par is the shortest possible solution, proven by an exact solver.
 - Stars: 3 for at most par moves, 2 for par + 20% (at least +2), otherwise 1. Using undo costs a star, and so does using a hint (each counts once per attempt). You always get at least 1 star.
 
-310 levels in eleven sets. Each set opens once you've cleared 5 levels of the set before it; inside a set, levels open two ahead of the furthest one you've cleared. Later waves of each set mix in the obstacles from earlier sets.
+340 levels in twelve sets. Each set opens once you've cleared 5 levels of the set before it; inside a set, levels open two ahead of the furthest one you've cleared. Later waves of each set mix in the obstacles from earlier sets.
 
 | Levels | Set | New obstacle |
 |---|---|---|
@@ -32,6 +32,7 @@ An original sliding-block puzzle for Android and iOS. Drag coloured blocks aroun
 | 221–250 | Closing Time | a gate's badge counts the exits it has left; once that many blocks have left the board (through any gate) it shuts for good |
 | 251–280 | Colour Coded | tinted floor: only blocks of that colour can move onto it; everyone else goes round |
 | 281–310 | Cracking Up | cracked floor: once a block that stopped on it moves off (or leaves from it), it gives way and leaves a hole for good; sliding straight across is safe |
+| 311–340 | Paint Pots | a block that stops on a paint pot takes its colour and keeps it until it's repainted (a peel takes the paint with the shell); sliding over a pot does nothing |
 
 Levels have permanent ids (`stone-07`), so progress is saved per level and survives new levels being added.
 
@@ -61,7 +62,7 @@ For each of the 30 slots, the generator runs several simulated-annealing climbs 
 
 1. **Exact solve.** Par is the length of the shortest solution. We also measure how many moves are repositionings (not exits) and the longest run of setup moves before something can leave.
 2. **Random play.** Hundreds of simulated novices: purely random, "eager" (always takes an exit when it can), and "one-move lookahead". A level is kept only when these usually fail within 1.5 × par + 2 moves. The thresholds tighten through each set of 5.
-3. **Obstacle audit.** Each wall group, hole, one-way arrow, ice block, shell, shifting gate, padlock and pressure plate is neutralised in turn and the level re-solved. If par doesn't change, the obstacle is decoration. A shell must cost more than its own peel move. Decorative obstacles are stripped and the level re-evaluated from scratch; only levels whose remaining obstacles all matter (and that still contain their set's obstacle) can ship.
+3. **Obstacle audit.** Each wall group, hole, one-way arrow, ice block, shell, shifting gate, padlock, pressure plate, closing gate, tinted or cracked patch and paint pot is neutralised in turn and the level re-solved. If par doesn't change, the obstacle is decoration. A shell must cost more than its own peel move. Decorative obstacles are stripped and the level re-evaluated from scratch; only levels whose remaining obstacles all matter (and that still contain their set's obstacle) can ship.
 4. **Variety.** Upper caps on par and setup length keep levels hard rather than tedious. Selection also penalises repeating a neighbour's shape mix, board size, or where in the solution the key moment falls.
 
 Slot specs and targets live in `scripts/lib/slots.ts` (waves of five that ramp like the first release, with a small bump per wave). One exception: level 150 (`shift-20`) ships as a near miss of its own targets: 6 repositions where 7 were wanted, and a 4% lookahead-novice success rate against a 3% cap.

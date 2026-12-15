@@ -86,7 +86,7 @@ Read `README.md` for the rules, layout and level pipeline.
 The cloud container restarts often (anywhere from 20 minutes to a few hours). Candidates persist in `scripts/out/` (gitignored), so resume with `--resume`. Check progress every 15 minutes rather than waiting hours.
 
 ## State
-- All 310 levels are generated, frozen and shipped, and 1291 tests pass.
+- All 340 levels are generated, frozen and shipped, and 1423 tests pass.
 - Level 150 (`shift-20`) ships as a documented near miss of its targets.
 - The generator doesn't target dead-end "traps", so the Shifting Gates, Pressure Plates and Closing Time sets test move order more than traps (Cracking Up makes real traps possible, but they aren't targeted either). Adding a trap target is a possible next improvement.
 - All automated testing has been in Chromium at Pixel 7 size. The iOS build is only compile-checked in CI; it's tested on the user's devices. The user plays on a real phone and gives feedback.

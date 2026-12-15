@@ -1,58 +1,10 @@
 import Phaser from 'phaser';
 import { SETS, levelId, levelNumber } from '../../core/sets';
-import { drawBlock, drawCountdownBadge, drawCrack, drawHole, drawIcon, drawPadlock, drawPlate, drawStar, drawTint } from '../draw';
+import { drawIcon, drawSetEmblem, drawStar } from '../draw';
 import { LEVELS, levelById, levelsInSet } from '../levels';
 import { COLORS, UI } from '../palette';
 import { SET_GATE, clearedCount, isSetOpen, isUnlocked, save, setStars, totalStars } from '../save';
 import { type Layout, background, button, layout, text } from '../ui';
-
-/** Little emblem per set, drawn as a mini block showing the set's mechanic. */
-function emblem(g: Phaser.GameObjects.Graphics, set: number, cs: number) {
-  const looks = [
-    { cells: [[0, 0], [1, 0]] as [number, number][], colors: [1], layer: 0, ice: 0, seed: 1 },
-    { cells: [[0, 0]] as [number, number][], colors: [2], layer: 0, ice: 0, seed: 2 },
-    { cells: [[0, 0], [1, 0]] as [number, number][], colors: [3], layer: 0, ice: 0, seed: 3, axis: 'h' as const },
-    { cells: [[0, 0]] as [number, number][], colors: [0], layer: 0, ice: 2, seed: 4 },
-    { cells: [[0, 0]] as [number, number][], colors: [4, 5], layer: 0, ice: 0, seed: 5 },
-    { cells: [[0, 0]] as [number, number][], colors: [5], layer: 0, ice: 0, seed: 6 },
-  ];
-  if (set === 7) {
-    drawPadlock(g, cs * 0.5, cs * 0.55, cs * 1.05, 4);
-    return;
-  }
-  if (set === 8) {
-    drawPlate(g, 0, 0, 0, cs * 1.1);
-    return;
-  }
-  if (set === 9) {
-    // a gate with its countdown: two exits left
-    const col = COLORS[2];
-    g.fillStyle(col.dark, 1);
-    g.fillRoundedRect(cs * 0.02, cs * 0.08, cs * 0.96, cs * 0.42, { tl: cs * 0.18, tr: cs * 0.18, bl: 0, br: 0 });
-    g.fillStyle(col.base, 1);
-    g.fillRoundedRect(cs * 0.08, cs * 0.13, cs * 0.84, cs * 0.33, { tl: cs * 0.14, tr: cs * 0.14, bl: 0, br: 0 });
-    drawCountdownBadge(g, cs * 0.5, cs * 0.86, cs * 1.4, 2, true);
-    return;
-  }
-  if (set === 10) {
-    // a patch of blue floor: only blue may step on it
-    const h = cs * 0.5;
-    for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]])
-      drawTint(g, x, y, 1, h, (dx, dy) => x + dx >= 0 && x + dx <= 1 && y + dy >= 0 && y + dy <= 1);
-    return;
-  }
-  if (set === 11) {
-    // a cracked tile beside the hole one left behind
-    g.fillStyle(0xe9e2d4, 1);
-    g.fillRoundedRect(0, 0, cs, cs, cs * 0.12);
-    drawCrack(g, 0, 0, cs * 0.5);
-    drawHole(g, 1, 1, cs * 0.5);
-    drawCrack(g, 1, 0, cs * 0.5);
-    drawCrack(g, 0, 1, cs * 0.5);
-    return;
-  }
-  drawBlock(g, looks[set - 1], cs);
-}
 
 /**
  * Two views: an overview of the sets (progress, locks), and a grid of one
@@ -132,7 +84,7 @@ export class LevelSelectScene extends Phaser.Scene {
       g.fillRoundedRect(x0 + 4 * u, y + 5 * u, cardW - 8 * u, cardH - 9 * u, r * 0.85);
       const eg = this.add.graphics();
       const ecs = 30 * u;
-      emblem(eg, s, ecs);
+      drawSetEmblem(eg, s, ecs);
       eg.setPosition(x0 + 18 * u, y + cardH / 2 - ecs / 2);
       if (!open) eg.setAlpha(0.35);
       const tx = x0 + 18 * u + ecs * 2.3;

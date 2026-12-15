@@ -817,3 +817,57 @@ export function drawBlockWord(g: G, word: string, x: number, y: number, px: numb
 
 export const blockWordWidth = (word: string, px: number) =>
   [...word].reduce((w, ch) => w + ((FONT[ch]?.[0].length ?? 1) + 1) * px, 0) - px;
+
+/**
+ * Little emblem per set showing its mechanic, about one cell of size cs (the
+ * two-cell blocks of sets 1 and 3 are 2cs wide). Used on the set overview and
+ * in the new-set tip. Returns the drawn width.
+ */
+export function drawSetEmblem(g: G, set: number, cs: number): number {
+  const looks = [
+    { cells: [[0, 0], [1, 0]] as [number, number][], colors: [1], layer: 0, ice: 0, seed: 1 },
+    { cells: [[0, 0]] as [number, number][], colors: [2], layer: 0, ice: 0, seed: 2 },
+    { cells: [[0, 0], [1, 0]] as [number, number][], colors: [3], layer: 0, ice: 0, seed: 3, axis: 'h' as const },
+    { cells: [[0, 0]] as [number, number][], colors: [0], layer: 0, ice: 2, seed: 4 },
+    { cells: [[0, 0]] as [number, number][], colors: [4, 5], layer: 0, ice: 0, seed: 5 },
+    { cells: [[0, 0]] as [number, number][], colors: [5], layer: 0, ice: 0, seed: 6 },
+  ];
+  if (set === 7) {
+    drawPadlock(g, cs * 0.5, cs * 0.55, cs * 1.05, 4);
+    return cs;
+  }
+  if (set === 8) {
+    drawPlate(g, 0, 0, 0, cs * 1.1);
+    return cs;
+  }
+  if (set === 9) {
+    // a gate with its countdown: two exits left
+    const col = COLORS[2];
+    g.fillStyle(col.dark, 1);
+    g.fillRoundedRect(cs * 0.02, cs * 0.08, cs * 0.96, cs * 0.42, { tl: cs * 0.18, tr: cs * 0.18, bl: 0, br: 0 });
+    g.fillStyle(col.base, 1);
+    g.fillRoundedRect(cs * 0.08, cs * 0.13, cs * 0.84, cs * 0.33, { tl: cs * 0.14, tr: cs * 0.14, bl: 0, br: 0 });
+    drawCountdownBadge(g, cs * 0.5, cs * 0.86, cs * 1.4, 2, true);
+    return cs;
+  }
+  if (set === 10) {
+    // a patch of blue floor: only blue may step on it
+    const h = cs * 0.5;
+    for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]])
+      drawTint(g, x, y, 1, h, (dx, dy) => x + dx >= 0 && x + dx <= 1 && y + dy >= 0 && y + dy <= 1);
+    return cs;
+  }
+  if (set === 11) {
+    // a cracked tile beside the hole one left behind
+    g.fillStyle(0xe9e2d4, 1);
+    g.fillRoundedRect(0, 0, cs, cs, cs * 0.12);
+    drawCrack(g, 0, 0, cs * 0.5);
+    drawHole(g, 1, 1, cs * 0.5);
+    drawCrack(g, 1, 0, cs * 0.5);
+    drawCrack(g, 0, 1, cs * 0.5);
+    return cs;
+  }
+  const look = looks[set - 1] ?? looks[0];
+  drawBlock(g, look, cs);
+  return (Math.max(...look.cells.map((c) => c[0])) + 1) * cs;
+}

@@ -18,7 +18,7 @@ import {
 import { Session, starsFor } from '../../core/session';
 import type { LevelDef, Side } from '../../core/types';
 import { sfx, unlockAudio } from '../audio';
-import { centreCell, countdownAt, drawBlock, drawBoard, drawGate, drawHole, drawPadlock, drawPlate, drawPlateRing, drawStar, fillUnion } from '../draw';
+import { centreCell, countdownAt, drawBlock, drawBoard, drawGate, drawHole, drawPlateRing, drawSetEmblem, drawStar, fillUnion } from '../draw';
 import { solveFrom } from '../hints';
 import { LEVELS, levelById, levelByIndex, nextLevel } from '../levels';
 import { COLORS, UI, hex } from '../palette';
@@ -943,25 +943,11 @@ export class PlayScene extends Phaser.Scene {
     p.add(text(this, 0, -h / 2 + 34 * u, `New: ${SETS[this.level.set - 1].name}`, 20 * u, UI.accent));
     const ex = this.add.graphics();
     const demoCs = 40 * u;
-    const demos = [
-      { cells: [[0, 0], [1, 0]] as [number, number][], colors: [1] },
-      { cells: [[0, 0]] as [number, number][], colors: [2] },
-      { cells: [[0, 0], [1, 0]] as [number, number][], colors: [3], axis: 'h' as const },
-      { cells: [[0, 0]] as [number, number][], colors: [0], ice: 2 },
-      { cells: [[0, 0]] as [number, number][], colors: [4, 5] },
-      { cells: [[0, 0]] as [number, number][], colors: [5] },
-    ];
-    const d = demos[this.level.set - 1];
-    let dw = demoCs;
-    if (this.level.set === 7) drawPadlock(ex, demoCs / 2, demoCs / 2, demoCs, 4);
-    else if (this.level.set === 8) drawPlate(ex, 0, 0, 0, demoCs);
-    else {
-      drawBlock(ex, { cells: d.cells, colors: d.colors, layer: 0, axis: d.axis, ice: d.ice ?? 0, seed: 3 }, demoCs);
-      dw = (Math.max(...d.cells.map((c) => c[0])) + 1) * demoCs;
-    }
+    // the set's emblem, as on the set overview (every set has one)
+    const dw = drawSetEmblem(ex, this.level.set, demoCs);
     ex.setPosition(-dw / 2, -h / 2 + 62 * u);
     p.add(ex);
-    if (d?.ice) p.add(text(this, 0, -h / 2 + 62 * u + demoCs / 2, String(d.ice), demoCs * 0.42, 0x1d4f7a));
+    if (this.level.set === 4) p.add(text(this, 0, -h / 2 + 62 * u + demoCs / 2, '2', demoCs * 0.42, 0x1d4f7a));
     p.add(text(this, 0, -h / 2 + 120 * u, tipText, 16 * u, UI.text, { wrap: w - 48 * u, bold: false, origin: [0.5, 0] }));
     p.add(
       button(this, 0, h / 2 - 40 * u, 160 * u, 50 * u, { label: 'Got it', fill: 0x2f9e6b, fillLight: 0x46c48a }, () => {

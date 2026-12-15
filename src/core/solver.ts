@@ -29,6 +29,12 @@
  *     moved), so the pair of moves is never shorter than one. Unless that
  *     drag repainted it: its colour (and so where it may go and leave) changed.
  *
+ * Before searching, a static check proves some levels unsolvable at once: a
+ * block with a layer whose colour (or, with paint pots, any pot's colour) no
+ * gate it could ever fit through shows. Otherwise proving that would mean
+ * exhausting the state space (the audit relies on this for pots an orphan
+ * block can't do without).
+ *
  * States are hashed with 64-bit Zobrist keys into an open-addressing table;
  * each collapsed crack adds its own key. A block's code is its anchor, layer
  * and (with paint pots) paint: ((anchor * 4 + layer) * P + paint + 1) + 1,
@@ -234,8 +240,34 @@ function stateFromCodes(codes: Int16Array, off: number, B: number, s: State, cru
   s.exits = exits;
 }
 
+/**
+ * Can every remaining layer of every block on the board ever match some gate
+ * it fits through geometrically (its own colour, or any paint pot's colour)?
+ * `false` proves the position unsolvable.
+ */
+export function colorsCanLeave(c: Compiled, s: State): boolean {
+  const pots = c.hasPaints ? [...new Set(Array.from(c.paint).filter((x) => x >= 0))] : [];
+  for (let i = 0; i < c.blocks.length; i++) {
+    if (s.pos[i] < 0) continue;
+    const b = c.blocks[i];
+    const gates = new Set<number>();
+    for (const opts of b.exitsAt) if (opts) for (const o of opts) gates.add(o.gate);
+    const shows = (col: number) => {
+      for (const g of gates) if (c.gates[g].colors.includes(col)) return true;
+      return false;
+    };
+    const anyPot = pots.some(shows);
+    for (let l = s.layer[i]; l < b.colors.length; l++) {
+      const col = l === s.layer[i] && s.paint[i] >= 0 ? s.paint[i] : b.colors[l];
+      if (!shows(col) && !anyPot) return false;
+    }
+  }
+  return true;
+}
+
 export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): SolveResult {
   const maxNodes = opts.maxNodes ?? 2_000_000;
+  if (!colorsCanLeave(c, from ?? initialState(c))) return { solvable: false, moves: [], imoves: [], nodes: 0 };
   const prune = !opts.noPrune && !c.nonMonotone;
   const B = c.blocks.length;
   if (B > 31) throw new Error('too many blocks');

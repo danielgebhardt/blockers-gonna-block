@@ -14,7 +14,7 @@ import {
 } from '../src/core/engine';
 import { replay } from '../src/core/engine';
 import { Session } from '../src/core/session';
-import { listObstacles } from '../src/core/audit';
+import { auditPuzzle, listObstacles } from '../src/core/audit';
 import type { LevelDef } from '../src/core/types';
 import { solve } from '../src/core/solver';
 import type { Puzzle } from '../src/core/types';
@@ -540,6 +540,15 @@ describe('paint pots', () => {
     expect(() => compile(two)).toThrow('two paint colours');
     expect(() => compile({ ...p, gates: [{ side: 'E', start: 0, len: 1, colors: [1], lock: 0 }] })).toThrow('padlocks');
     expect(() => compile({ ...p, tints: [[2, 0, 1]] })).toThrow();
+  });
+
+  it('without its pot an orphan block is proven stuck at once (no search), so the audit sees the pot matter', () => {
+    const big: Puzzle = { ...p, w: 7, h: 7, grid: Array(7).fill('.......'), gates: [{ side: 'E', start: 0, len: 1, colors: [1] }] };
+    const r = solve(compile({ ...big, paints: undefined }));
+    expect(r.solvable).toBe(false);
+    expect(r.nodes).toBe(0);
+    const audit = auditPuzzle({ ...big, paints: [[3, 3, 1]] }, 2, 1000);
+    expect(audit).toEqual([{ obstacle: 'paint@3,3', kind: 'paint', pars: [null], matters: true }]);
   });
 
   it('each pot patch is an obstacle', () => {

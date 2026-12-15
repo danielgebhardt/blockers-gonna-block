@@ -73,6 +73,7 @@ function clearUI() {
 
 function demoView() {
   const lv = LEVELS[LEVELS.length - 1];
+  view?.dispose();
   const v = new PlayView(canvas, lv);
   v.demo = true;
   v.speed = 1.8;
@@ -179,6 +180,7 @@ function startLevel(i: number) {
   current = i;
   hintsUsed = 0;
   const lv = LEVELS[i];
+  view?.dispose();
   view = new PlayView(canvas, lv, {
     onTap: () => {
       tipEl?.classList.add('gone');
@@ -249,6 +251,11 @@ function askHint() {
     worker = null;
     if (view !== asked || view.game.busy) return;
     const mv = e.data;
+    if (mv === 'limit') {
+      flashTip('Too tangled to see a way from here. Try starting again.');
+      sfx.nope();
+      return;
+    }
     if (!mv) {
       flashTip('No way out from here. Start again, or dig a spare chamber.');
       sfx.nope();

@@ -5,5 +5,5 @@ import type { LevelDef } from '../core/types';
 self.onmessage = (e: MessageEvent<{ level: LevelDef; slots: number; from: SolveFrom }>) => {
   const { level, slots, from } = e.data;
   const sol = solve({ ...level, slots }, 150000, from);
-  self.postMessage(sol && sol !== 'limit' ? sol.solution[0] ?? null : null);
+  self.postMessage(sol === 'limit' ? 'limit' : sol ? (sol.solution[0] ?? null) : null);
 };

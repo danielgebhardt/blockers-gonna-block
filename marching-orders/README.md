@@ -49,6 +49,7 @@ npm test             # rules, solver, and every shipped level
 npm run build        # dist/ is the deployable web app
 npx tsx scripts/generate.ts --tries 300   # regenerate src/levels/levels.json
 npx tsx scripts/preview.ts                # print the pictures in a terminal
+npx tsx scripts/hint-check.ts             # how fast hints are along each solution
 ```
 
 Browser checks (Playwright, iPhone 13 size, real touch taps), against

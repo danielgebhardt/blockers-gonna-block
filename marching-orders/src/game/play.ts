@@ -102,6 +102,7 @@ export class PlayView {
   private now = 0;
   private shake = 0;
   private ended = false;
+  private alive = true;
   hint: { kind: 't' | 'r'; i: number } | null = null;
   speed = 1;
   /** Title-screen mode: plays its own solution, takes no input. */
@@ -118,6 +119,15 @@ export class PlayView {
     this.game = new Game(level, WALK_STEPS);
     this.shift = level.columns.map(() => 0);
     this.resize();
+  }
+
+  /** Stop pending callbacks once this view is replaced. */
+  dispose() {
+    this.alive = false;
+  }
+
+  private later(ms: number, fn: () => void) {
+    setTimeout(() => this.alive && fn(), ms);
   }
 
   get geo(): Geometry {
@@ -386,17 +396,17 @@ export class PlayView {
           this.haptic.warn();
           const v = this.vis.get(e.id);
           if (v) v.tween = { pts: [{ x: v.x, y: v.y }, this.L.door], t0: this.now, dur: 0.2, kind: 'rest' };
-          setTimeout(() => this.hooks.onJam?.(), 700);
+          this.later(700, () => this.hooks.onJam?.());
           break;
         }
         case 'stuck':
-          setTimeout(() => this.hooks.onStuck?.(), 500);
+          this.later(500, () => this.hooks.onStuck?.());
           break;
         case 'won':
           if (!this.ended) {
             this.ended = true;
-            setTimeout(() => this.celebrate(), 350);
-            if (!this.demo) setTimeout(() => this.hooks.onWin?.(), 1300);
+            this.later(350, () => this.celebrate());
+            if (!this.demo) this.later(1300, () => this.hooks.onWin?.());
             else this.demoWait = 2.5;
           }
           break;

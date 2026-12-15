@@ -1043,7 +1043,8 @@ export class PlayScene extends Phaser.Scene {
     }
     const par = s.level.par;
     let msg: string;
-    if (stars === 3) msg = s.moves < par ? 'Better than par! How?!' : 'Perfect: matched par.';
+    if (stars === 3)
+      msg = s.moves < par ? 'Better than par! How?!' : s.moves === par ? 'Perfect: matched par.' : `Three stars! Par is ${par}, if you can find it.`;
     else if (s.moves > par) msg = `Par is ${par}. Can you find a shorter way?`;
     else msg = 'Par matched, but help was used. Try it clean!';
     p.add(text(this, 0, -h / 2 + 158 * u, `${s.moves} moves · par ${par}`, 18 * u, UI.textDim));

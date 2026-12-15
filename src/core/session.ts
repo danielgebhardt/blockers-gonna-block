@@ -3,8 +3,8 @@
  * move count, and the star rules.
  *
  * Stars:
- *   at or under par            3
- *   within par + 20% (min +2)  2
+ *   at most par + 1                3
+ *   within par + 20% (min +2) + 2  2
  *   otherwise                  1
  *   then -1 if undo was used, -1 if a hint was used (never below 1).
  * Restarting gives a clean attempt (undo flag cleared). Hints stay counted for
@@ -32,7 +32,7 @@ export interface MoveRecord {
 }
 
 export function starsFor(moves: number, par: number, usedUndo: boolean, usedHint: boolean): number {
-  let s = moves <= par ? 3 : moves <= par + Math.max(2, Math.ceil(par * 0.2)) ? 2 : 1;
+  let s = moves <= par + 1 ? 3 : moves <= par + Math.max(2, Math.ceil(par * 0.2)) + 2 ? 2 : 1;
   if (usedUndo) s--;
   if (usedHint) s--;
   return Math.max(1, s);

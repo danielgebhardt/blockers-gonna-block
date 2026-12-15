@@ -15,7 +15,7 @@ An original sliding-block puzzle for Android and iOS. Drag coloured blocks aroun
 - A dragged block follows your finger cell by cell, in any direction and around corners, until other blocks or walls stop it. Dragging the same block again counts as the same move; a move ends when you drag a different block, or when a block leaves, peels or is repainted. Dragging a block straight back to where it started cancels the move.
 - A block leaves when you push it against a gate of the same colour whose opening covers the block's whole width along that edge.
 - Clear every block. There is no timer. Par is the shortest possible solution, proven by an exact solver.
-- Stars: 3 for at most par moves, 2 for par + 20% (at least +2), otherwise 1. Using undo costs a star, and so does using a hint (each counts once per attempt). You always get at least 1 star.
+- Stars: 3 for at most par + 1 moves, 2 for par + 20% (at least +2) + 2 more, otherwise 1. Using undo costs a star, and so does using a hint (each counts once per attempt). You always get at least 1 star.
 
 340 levels in twelve sets. Each set opens once you've cleared 5 levels of the set before it; inside a set, levels open two ahead of the furthest one you've cleared. Later waves of each set mix in the obstacles from earlier sets.
 

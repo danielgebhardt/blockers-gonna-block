@@ -80,8 +80,13 @@ describe('session move counting', () => {
 
   it('stars', () => {
     expect(starsFor(10, 10, false, false)).toBe(3);
+    expect(starsFor(11, 10, false, false)).toBe(3);
     expect(starsFor(12, 10, false, false)).toBe(2);
-    expect(starsFor(13, 10, false, false)).toBe(1);
+    expect(starsFor(14, 10, false, false)).toBe(2);
+    expect(starsFor(15, 10, false, false)).toBe(1);
+    expect(starsFor(32, 25, false, false)).toBe(2); // +20% of 25 = 5, plus 2
+    expect(starsFor(33, 25, false, false)).toBe(1);
+    expect(starsFor(11, 10, true, false)).toBe(2);
     expect(starsFor(10, 10, true, true)).toBe(1);
     expect(initialState(compile(level)).pos.length).toBe(3);
   });

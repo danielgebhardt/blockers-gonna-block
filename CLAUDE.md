@@ -42,7 +42,7 @@ Read `README.md` for the rules, layout and level pipeline.
 | 281–310 | Cracking Up | cracked floor (`cracks` [x,y]): collapses into a hole once a block RESTING on it moves off or leaves; passing over mid-drag is safe |
 | 311–340 | Paint Pots | paint pots (`paints` [x,y,colour]): a block that ENDS a move resting on one takes that colour (its current outer layer) until repainted; a peel takes the paint with the shell, and a core uncovered on a pot is painted at once; passing over does nothing |
 
-- **Stars:** 3 at or under par, 2 within par + 20% (minimum +2), otherwise 1. Using undo costs 1 star and using a hint costs 1 star, with a minimum of 1.
+- **Stars:** 3 at most par + 1, 2 within par + 20% (minimum +2) + 2, otherwise 1. Using undo costs 1 star and using a hint costs 1 star, with a minimum of 1.
 - **Unlocking:** a set opens after 5 clears in the previous set. Within a set, levels open 2 ahead of the furthest one cleared.
 - **IDs and saves:** levels have permanent ids (e.g. `stone-07`), and saves are keyed by id (save v2; v1 saves migrate). Display numbers are fixed by `src/core/sets.ts`.
 

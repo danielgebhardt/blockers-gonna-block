@@ -267,6 +267,7 @@ export function drawBoard(
   tints: [number, number, number][] = [],
   cracks: [number, number][] = [],
   paints: [number, number, number][] = [],
+  flows: [number, number, 'N' | 'E' | 'S' | 'W'][] = [],
 ) {
   g.clear();
   const solid = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && grid[y][x] !== ' ';
@@ -325,6 +326,33 @@ export function drawBoard(
   cracks.forEach(([x, y]) => drawCrack(g, x, y, cs));
   plates.forEach(([x, y], k) => drawPlate(g, x, y, k, cs));
   paints.forEach(([x, y, c]) => drawPaint(g, x, y, c, cs));
+  flows.forEach(([x, y, d]) => drawFlow(g, x, y, d, cs));
+}
+
+/**
+ * Arrow floor: a sunken dark-teal stream tile with chevrons running the way
+ * blocks may slide onto it. Flat and dark, so it reads neither as a block, nor
+ * as a (pale) tint, nor as a (raised, bricked) wall.
+ */
+export function drawFlow(g: G, x: number, y: number, dir: 'N' | 'E' | 'S' | 'W', cs: number) {
+  const x0 = x * cs;
+  const y0 = y * cs;
+  g.fillStyle(0x12303d, 1);
+  // inset enough that a block resting on it hides it cleanly
+  g.fillRoundedRect(x0 + cs * 0.07, y0 + cs * 0.07, cs * 0.86, cs * 0.86, cs * 0.12);
+  g.fillStyle(0x1f5365, 1);
+  g.fillRoundedRect(x0 + cs * 0.1, y0 + cs * 0.12, cs * 0.8, cs * 0.78, cs * 0.1);
+  const [dx, dy] = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] }[dir];
+  const cx = x0 + cs / 2;
+  const cy = y0 + cs * 0.51;
+  // point (along, across) in tile space, turned to the arrow's direction
+  const at = (along: number, across: number) => ({ x: cx + (dx * along - dy * across) * cs, y: cy + (dy * along + dx * across) * cs });
+  const t = 0.1; // chevron thickness along the arrow
+  [-0.2, 0.02, 0.24].forEach((tip, k) => {
+    // brighter toward the front, so the direction reads at a glance
+    g.fillStyle(mix(0x1f5365, 0xd6fbff, [0.42, 0.7, 1][k]), 1);
+    g.fillPoints([at(tip + 0.14, 0), at(tip - 0.08, 0.27), at(tip - 0.08 - t, 0.27), at(tip + 0.14 - t, 0), at(tip - 0.08 - t, -0.27), at(tip - 0.08, -0.27)] as never, true);
+  });
 }
 
 /**
@@ -963,28 +991,27 @@ export function drawSetEmblem(g: G, set: number, cs: number): number {
     drawPaint(g, 0, 0, 1, cs);
     return cs;
   }
+  if (set === 13) {
+    // an arrow tile
+    drawFlow(g, 0, 0, 'E', cs);
+    return cs;
+  }
   if (set === 14) {
     // a single block with one move left
     drawBlock(g, { cells: [[0, 0]], colors: [0], layer: 0, ice: 0, seed: 14, charge: { left: 1, of: 3 } }, cs);
     return cs;
   }
-  if (set === 13 || set === 15) {
+  if (set === 15) {
     g.fillStyle(0xe9e2d4, 1);
     g.fillRoundedRect(0, 0, cs, cs, cs * 0.12);
     const ink = 0x5b6b86;
     g.fillStyle(ink, 1);
-    if (set === 13) {
-      // an arrow tile
-      g.fillRect(cs * 0.18, cs * 0.42, cs * 0.36, cs * 0.16);
-      g.fillTriangle(cs * 0.5, cs * 0.22, cs * 0.5, cs * 0.78, cs * 0.84, cs * 0.5);
-    } else {
-      // a raised post beside a lowered one
-      g.fillEllipse(cs * 0.7, cs * 0.72, cs * 0.3, cs * 0.16);
-      g.fillRect(cs * 0.17, cs * 0.28, cs * 0.28, cs * 0.44);
-      g.fillEllipse(cs * 0.31, cs * 0.72, cs * 0.28, cs * 0.16);
-      g.fillStyle(COLORS[2].base, 1);
-      g.fillEllipse(cs * 0.31, cs * 0.28, cs * 0.28, cs * 0.16);
-    }
+    // a raised post beside a lowered one
+    g.fillEllipse(cs * 0.7, cs * 0.72, cs * 0.3, cs * 0.16);
+    g.fillRect(cs * 0.17, cs * 0.28, cs * 0.28, cs * 0.44);
+    g.fillEllipse(cs * 0.31, cs * 0.72, cs * 0.28, cs * 0.16);
+    g.fillStyle(COLORS[2].base, 1);
+    g.fillEllipse(cs * 0.31, cs * 0.28, cs * 0.28, cs * 0.16);
     return cs;
   }
   const look = looks[set - 1] ?? looks[0];

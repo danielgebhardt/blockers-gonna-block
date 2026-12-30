@@ -1,6 +1,6 @@
 /** Local edits used by the hill climber. Each returns a new puzzle or null. */
 import type { Rng } from '../../src/core/rng';
-import type { Axis, Puzzle } from '../../src/core/types';
+import type { Axis, Puzzle, Side } from '../../src/core/types';
 import {
   type Spec,
   clone,
@@ -21,6 +21,9 @@ import {
   addPaint,
   chargesOk,
   randomCharge,
+  addFlow,
+  flowable,
+  flowsOk,
   orphan,
   orphanColors,
   orphanCount,
@@ -274,6 +277,7 @@ const ops: [Op, number][] = [
       if (spec.paints && spec.paints[1] > 0) choices.push('paint', 'paint');
       if (spec.orphans && spec.orphans[1] > 0) choices.push('orphan');
       if (spec.charged && spec.charged[1] > 0) choices.push('charge', 'charge');
+      if (spec.flows && spec.flows[1] > 0) choices.push('flow', 'flow');
       if (!choices.length) return null;
       const what = pick(rng, choices);
       if (what === 'charge') {
@@ -326,6 +330,37 @@ const ops: [Op, number][] = [
         } else if (n > spec.paints![0]) {
           pots.splice(randInt(rng, 0, n - 1), 1);
           if (!pots.length) delete p.paints;
+        } else return null;
+        return p;
+      }
+      if (what === 'flow') {
+        const flows = p.flows ?? [];
+        const n = flows.length;
+        const r = rng();
+        if (n < spec.flows![1] && (n === 0 || r < 0.3)) {
+          if (!addFlow(rng, p, spec.flows![1] - n)) return null;
+        } else if (n && r < 0.6) {
+          // move one arrow next to its old spot or anywhere
+          const k = randInt(rng, 0, n - 1);
+          const [x0, y0, dir] = flows[k];
+          flows.splice(k, 1);
+          const near = rng() < 0.6;
+          const [x, y] = near
+            ? pick(rng, [[x0 + 1, y0], [x0 - 1, y0], [x0, y0 + 1], [x0, y0 - 1]] as [number, number][])
+            : [randInt(rng, 0, p.w - 1), randInt(rng, 0, p.h - 1)];
+          if (!flowable(p, x, y)) return null;
+          flows.push([x, y, dir]);
+        } else if (n && r < 0.85) {
+          // turn an arrow (and, half the time, its neighbours pointing the same way)
+          const f = pick(rng, flows);
+          const old = f[2];
+          const dir = pick(rng, (['N', 'E', 'S', 'W'] as Side[]).filter((d) => d !== old));
+          const strip = rng() < 0.5;
+          for (const o of flows)
+            if (o === f || (strip && o[2] === old && Math.abs(o[0] - f[0]) + Math.abs(o[1] - f[1]) === 1)) o[2] = dir;
+        } else if (n > spec.flows![0]) {
+          flows.splice(randInt(rng, 0, n - 1), 1);
+          if (!flows.length) delete p.flows;
         } else return null;
         return p;
       }
@@ -569,8 +604,8 @@ export function mutate(rng: Rng, p: Puzzle, spec: Spec): Puzzle {
     }
     const q = op(rng, p, spec);
     if (!q) continue;
-    if (q.tints || q.cracks || q.paints) normalisePlatesLocks(q);
-    if (staticOk(q) && tintsOk(q) && paintsOk(q) && chargesOk(q)) return q;
+    if (q.tints || q.cracks || q.paints || q.flows) normalisePlatesLocks(q);
+    if (staticOk(q) && tintsOk(q) && paintsOk(q) && flowsOk(q) && chargesOk(q)) return q;
   }
   return p;
 }

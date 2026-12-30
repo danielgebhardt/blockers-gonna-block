@@ -32,6 +32,7 @@ export function ascii(p: Puzzle): string {
   });
   // paint pots: lower-case colour letter on the floor (they never start under a block)
   for (const [x, y, c] of p.paints ?? []) g[y + 1][x + 1] = String('rbgypo'[c] ?? c);
+  for (const [x, y, d] of p.flows ?? []) g[y + 1][x + 1] = { N: '↑', E: '→', S: '↓', W: '←' }[d];
   p.blocks.forEach((b) => {
     let ch = COLOR_LETTERS[b.colors[b.colors.length - 1]];
     for (const [dx, dy] of b.cells) g[b.y + dy + 1][b.x + dx + 1] = ch;

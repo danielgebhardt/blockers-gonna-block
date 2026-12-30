@@ -59,6 +59,15 @@ const chargeSpecs: Spec[] = [
   { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 1, domino: 3 }, charged: [1, 2], cracks: [1, 3] },
 ];
 
+/** Arrow floor, alone and with the obstacles it is mixed with. */
+const flowSpecs: Spec[] = [
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 6], shapes: { mono: 1, domino: 3, V3: 1 }, flows: [2, 5] },
+  { index: 0, w: 5, h: 4, colors: 3, blocks: [4, 5], shapes: { domino: 3, V3: 2, O4: 1, L4: 1 }, flows: [3, 6] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 1, domino: 3, V3: 1 }, flows: [2, 4], tints: [1, 3], layered: [0, 1] },
+  { index: 0, w: 4, h: 5, colors: 3, blocks: [5, 6], shapes: { domino: 3, V3: 1 }, flows: [2, 4], walls: [1, 2], oneway: [1, 2] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 6], shapes: { mono: 1, domino: 3, V3: 1 }, flows: [2, 4], ice: [1, 2], locks: [0, 1] },
+];
+
 function crossCheck(list: Spec[], perSpec: number, seed: number): number {
   const rng = mulberry32(seed);
   let checked = 0;
@@ -77,6 +86,9 @@ function crossCheck(list: Spec[], perSpec: number, seed: number): number {
         expect(a.moves.length).toBe(ref);
         expect(b.moves.length).toBe(ref);
         expect(isWon(replay(c, a.moves))).toBe(true);
+        // a length cap finds a solution exactly when there is one that short
+        expect(solve(c, undefined, { maxLength: ref }).moves.length).toBe(ref);
+        expect(solve(c, undefined, { maxLength: ref - 1 }).solvable).toBe(false);
         checked++;
       }
     }
@@ -119,6 +131,10 @@ describe('solver is exact', () => {
       }
     expect(alive).toBeGreaterThan(20);
     expect(rescued).toBeGreaterThan(3);
+  }, 180_000);
+
+  it('... and with arrow floor', () => {
+    expect(crossCheck(flowSpecs, 50, 2468)).toBeGreaterThan(40);
   }, 180_000);
 });
 

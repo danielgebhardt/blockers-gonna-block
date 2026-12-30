@@ -23,8 +23,8 @@
  *     Peels are never forced: the core stays behind and may get in the way.
  *     Cracked floor keeps it safe: the cells a leaving block rests on collapse
  *     whenever it moves off them, now or later, and were unusable until then.
- *     Tinted floor is static, so it does too. Batteries are per block, and a
- *     block that leaves now uses no more charge than one that leaves later.
+ *     Tinted and arrow floor are static, so they do too. Batteries are per block,
+ *     and a block that leaves now uses no more charge than one that leaves later.
  *  2. A block that was just repositioned is not moved again: whatever it could
  *     reach next it could have reached in the previous drag (nothing else
  *     moved), so the pair of moves is never shorter than one. Unless that
@@ -80,6 +80,8 @@ export interface SolveOptions {
    * Session.play): moving it first costs no charge.
    */
   free?: number;
+  /** Only look for solutions of at most this many moves: `solvable: false` then means "none that short". */
+  maxLength?: number;
 }
 
 export interface SolveResult {
@@ -295,6 +297,7 @@ const drained = (c: Compiled, s: State, i: number, extra = 0) =>
 
 export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): SolveResult {
   const maxNodes = opts.maxNodes ?? 2_000_000;
+  const maxLength = opts.maxLength ?? Infinity;
   if (!colorsCanLeave(c, from ?? initialState(c))) return { solvable: false, moves: [], imoves: [], nodes: 0 };
   const free = opts.free ?? -1;
   // a flat battery is stuck for good, unless its block's last drag is carried on right away
@@ -483,7 +486,8 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
 
   while (true) {
     while (f < buckets.length && !(buckets[f] && buckets[f].length)) f++;
-    if (f >= buckets.length) return { solvable: false, moves: [], imoves: [], nodes };
+    // f is a lower bound on every solution still to be found
+    if (f >= buckets.length || f > maxLength) return { solvable: false, moves: [], imoves: [], nodes };
     const n = buckets[f].pop()!;
     const key = table.get(pool.hi[n], pool.lo[n]);
     if (key !== n || pool.flags[n] & F_WORSE) continue; // superseded by a cheaper path, or by more charge

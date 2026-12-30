@@ -4,6 +4,7 @@
  *  - a hint shows the next optimal move and costs a star
  *  - walking into a dead end (found by the solver) triggers the "stuck" warning
  *  - stopping on a paint pot repaints the block and ends the move; undo takes the paint back
+ *  - a block pushed against an arrow tile stays put, and sliding over one the right way is final
  * Saves screenshots to e2e/shots/flow-*.png.
  *
  *   npx tsx e2e/flows.ts
@@ -13,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type CDPSession, type Page, chromium, devices } from 'playwright';
 import { build, preview } from 'vite';
-import { applyMove, compile, fromMove, initialState, legalMoves, replay, toMove } from '../src/core/engine';
+import { type State, applyMove, arrowsAllow, compile, fillOccupancy, fromMove, initialState, legalMoves, reachable, replay, toMove } from '../src/core/engine';
 import { solve } from '../src/core/solver';
 import type { LevelDef, Move, Side } from '../src/core/types';
 
@@ -89,6 +90,44 @@ function findDeadEnd(lvl: LevelDef): Move[] | null {
     s = applyMove(c, s, fromMove(c, lvl.solution[k]));
   }
   return null;
+}
+
+/** A block with free floor beside it that only an arrow keeps it off, and that anchor. */
+function againstArrow(c: ReturnType<typeof compile>, s: State): { b: number; to: number } | null {
+  const occ = fillOccupancy(c, s);
+  for (let b = 0; b < c.blocks.length; b++) {
+    const a = s.pos[b];
+    if (a < 0 || c.blocks[b].ice > s.exits) continue;
+    const { axis, bw, bh, cellsAt } = c.blocks[b];
+    const x = a % c.w;
+    const y = Math.floor(a / c.w);
+    const to: number[] = [];
+    if (axis !== 2 && x > 0) to.push(a - 1);
+    if (axis !== 2 && x < c.w - bw) to.push(a + 1);
+    if (axis !== 1 && y > 0) to.push(a - c.w);
+    if (axis !== 1 && y < c.h - bh) to.push(a + c.w);
+    for (const n of to) {
+      const free = cellsAt[n]?.every((ci) => occ[ci] === 0 || occ[ci] === b + 1);
+      if (free && !arrowsAllow(c, b, a, n) && !Array.from(c.tint).some((t) => t >= 0)) return { b, to: n };
+    }
+  }
+  return null;
+}
+
+/** Drag the finger straight from block b to anchor `to` and let go, whatever the block does. */
+async function pull(page: Page, cdp: CDPSession, lvl: LevelDef, b: number, to: number) {
+  const i = await idle(page);
+  const cell = lvl.blocks[b].cells[0];
+  const from = i.pos[b];
+  const x = i.ox + ((from % lvl.w) + cell[0] + 0.5) * i.cs;
+  const y = i.oy + (Math.floor(from / lvl.w) + cell[1] + 0.5) * i.cs;
+  const dx = ((to % lvl.w) - (from % lvl.w)) * i.cs;
+  const dy = (Math.floor(to / lvl.w) - Math.floor(from / lvl.w)) * i.cs;
+  await touch(cdp, 'touchStart', x, y);
+  for (let k = 1; k <= 8; k++) await touch(cdp, 'touchMove', x + (dx * k) / 8, y + (dy * k) / 8);
+  await touch(cdp, 'touchEnd');
+  await page.waitForTimeout(250);
+  await idle(page);
 }
 
 function check(cond: unknown, msg: string) {
@@ -204,6 +243,51 @@ async function main() {
       i = await info(page);
       check(i.moves === k && i.paint[pm.b] === before, 'undo takes the paint back');
       await page.close();
+    }
+    // --- arrow floor: refuses a block coming the wrong way; one that crosses it can't slide back
+    const flowLvls = levels.filter((l) => l.flows?.length);
+    if (flowLvls.length) {
+      let refused = false;
+      let final = false;
+      for (const lvl of flowLvls) {
+        if (refused && final) break;
+        const c = compile(lvl);
+        let s = initialState(c);
+        for (let k = 0; k < lvl.solution.length && !(refused && final); k++) {
+          const push = refused ? null : againstArrow(c, s);
+          const m = lvl.solution[k];
+          const t = applyMove(c, s, fromMove(c, m));
+          // the block ends somewhere it cannot slide back from, though nothing else moved
+          fillOccupancy(c, t);
+          const oneWay = !final && m.g === undefined && !reachable(c, t, m.b).includes(s.pos[m.b]);
+          if (push || oneWay) {
+            const { page, cdp } = await open(ctx, url, lvl.index);
+            for (const q of lvl.solution.slice(0, k)) await drag(page, cdp, lvl, q);
+            if (push) {
+              await pull(page, cdp, lvl, push.b, push.to);
+              const i = await info(page);
+              check(i.moves === k && i.pos[push.b] === s.pos[push.b], `level ${lvl.index}: an arrow stops a block coming the wrong way`);
+              refused = true;
+            }
+            if (oneWay) {
+              await drag(page, cdp, lvl, m);
+              const there = (await info(page)).pos[m.b];
+              await pull(page, cdp, lvl, m.b, s.pos[m.b]);
+              const i = await info(page);
+              check(there === t.pos[m.b] && i.pos[m.b] !== s.pos[m.b], `level ${lvl.index}: a block over an arrow can't slide straight back`);
+              await tap(page, cdp, i.buttons.undo[0], i.buttons.undo[1]);
+              await page.waitForTimeout(300);
+              const u = await info(page);
+              check(u.moves === k && u.pos[m.b] === s.pos[m.b], 'undo brings it back');
+              final = true;
+            }
+            await page.screenshot({ path: join(shots, 'flow-arrow.png') });
+            await page.close();
+          }
+          s = t;
+        }
+      }
+      check(refused && final, 'found arrow levels to test both');
     }
   } catch (e) {
     ok = false;

@@ -298,7 +298,7 @@ export function drawFlow(g: G, x: number, y: number, dir: 'N' | 'E' | 'S' | 'W',
   // point (along, across) in tile space, turned to the arrow's direction
   const at = (along: number, across: number) => ({ x: cx + (dx * along - dy * across) * cs, y: cy + (dy * along + dx * across) * cs });
   const t = 0.1; // chevron thickness along the arrow
-  [-0.27, -0.03, 0.21].forEach((tip, k) => {
+  [-0.2, 0.02, 0.24].forEach((tip, k) => {
     // brighter toward the front, so the direction reads at a glance
     g.fillStyle(mix(0x1f5365, 0xd6fbff, [0.42, 0.7, 1][k]), 1);
     g.fillPoints([at(tip + 0.14, 0), at(tip - 0.08, 0.27), at(tip - 0.08 - t, 0.27), at(tip + 0.14 - t, 0), at(tip - 0.08 - t, -0.27), at(tip - 0.08, -0.27)] as never, true);

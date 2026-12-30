@@ -218,6 +218,7 @@ export function drawBoard(
   tints: [number, number, number][] = [],
   cracks: [number, number][] = [],
   paints: [number, number, number][] = [],
+  flows: [number, number, 'N' | 'E' | 'S' | 'W'][] = [],
 ) {
   g.clear();
   const solid = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && grid[y][x] !== ' ';
@@ -276,6 +277,32 @@ export function drawBoard(
   cracks.forEach(([x, y]) => drawCrack(g, x, y, cs));
   plates.forEach(([x, y], k) => drawPlate(g, x, y, k, cs));
   paints.forEach(([x, y, c]) => drawPaint(g, x, y, c, cs));
+  flows.forEach(([x, y, d]) => drawFlow(g, x, y, d, cs));
+}
+
+/**
+ * Arrow floor: a sunken dark-teal stream tile with chevrons running the way
+ * blocks may slide onto it. Flat and dark, so it reads neither as a block, nor
+ * as a (pale) tint, nor as a (raised, bricked) wall.
+ */
+export function drawFlow(g: G, x: number, y: number, dir: 'N' | 'E' | 'S' | 'W', cs: number) {
+  const x0 = x * cs;
+  const y0 = y * cs;
+  g.fillStyle(0x12303d, 1);
+  g.fillRoundedRect(x0 + cs * 0.03, y0 + cs * 0.03, cs * 0.94, cs * 0.94, cs * 0.1);
+  g.fillStyle(0x1f5365, 1);
+  g.fillRoundedRect(x0 + cs * 0.07, y0 + cs * 0.09, cs * 0.86, cs * 0.86, cs * 0.08);
+  const [dx, dy] = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] }[dir];
+  const cx = x0 + cs / 2;
+  const cy = y0 + cs * 0.51;
+  // point (along, across) in tile space, turned to the arrow's direction
+  const at = (along: number, across: number) => ({ x: cx + (dx * along - dy * across) * cs, y: cy + (dy * along + dx * across) * cs });
+  const t = 0.1; // chevron thickness along the arrow
+  [-0.27, -0.03, 0.21].forEach((tip, k) => {
+    // brighter toward the front, so the direction reads at a glance
+    g.fillStyle(mix(0x1f5365, 0xd6fbff, [0.42, 0.7, 1][k]), 1);
+    g.fillPoints([at(tip + 0.14, 0), at(tip - 0.08, 0.27), at(tip - 0.08 - t, 0.27), at(tip + 0.14 - t, 0), at(tip - 0.08 - t, -0.27), at(tip - 0.08, -0.27)] as never, true);
+  });
 }
 
 /**

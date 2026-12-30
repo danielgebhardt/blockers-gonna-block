@@ -88,6 +88,12 @@ export interface Puzzle {
    * repainted or the layer peels. Passing over one mid-drag does nothing.
    */
   paints?: [number, number, number][];
+  /**
+   * Arrow floor cells [x, y, direction]: a block can only slide onto one in
+   * the direction it points. A block already over the cell may move off any
+   * way. No block starts on one; never on a tint, crack, pot or plate.
+   */
+  flows?: [number, number, Side][];
 }
 
 /**

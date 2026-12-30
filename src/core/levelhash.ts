@@ -21,6 +21,7 @@ export function levelHash(l: Puzzle & Partial<Pick<LevelDef, 'par'>>): string {
     ...(l.tints?.length ? { tints: l.tints } : {}),
     ...(l.cracks?.length ? { cracks: l.cracks } : {}),
     ...(l.paints?.length ? { paints: l.paints } : {}),
+    ...(l.flows?.length ? { flows: l.flows } : {}),
     par: l.par ?? null,
   };
   const s = JSON.stringify(core);

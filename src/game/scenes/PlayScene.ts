@@ -3,6 +3,7 @@ import {
   type IMove,
   type State,
   applyMove,
+  arrowsAllow,
   blockColor,
   canMove,
   dragPath,
@@ -174,7 +175,7 @@ export class PlayScene extends Phaser.Scene {
     // board
     const bg = this.add.graphics();
     bg.setPosition(this.ox, this.oy);
-    drawBoard(bg, lvl.w, lvl.h, lvl.grid, cs, this.frame, lvl.plates ?? [], lvl.tints ?? [], lvl.cracks ?? [], lvl.paints ?? []);
+    drawBoard(bg, lvl.w, lvl.h, lvl.grid, cs, this.frame, lvl.plates ?? [], lvl.tints ?? [], lvl.cracks ?? [], lvl.paints ?? [], lvl.flows ?? []);
     this.holesG = this.add.graphics().setPosition(this.ox, this.oy).setDepth(1);
     this.shownCrumbled = 0;
     this.drawHoles();
@@ -415,6 +416,8 @@ export class PlayScene extends Phaser.Scene {
         if (!d.reach.has(a)) continue;
         // guard against row wrap for horizontal neighbours
         if ((a === d.cur - 1 || a === d.cur + 1) && Math.floor(a / W) !== cy) continue;
+        // arrow floor: reachable some other way round, but not by this step
+        if (!arrowsAllow(this.session.c, d.i, d.cur, a)) continue;
         const dd = dist(a);
         if (dd < bd - 1e-6) {
           bd = dd;
@@ -790,8 +793,8 @@ export class PlayScene extends Phaser.Scene {
 
   /**
    * Dead ends only exist with shifting gates, pressure plates, closing gates,
-   * cracked floor (holes cut you off) or tinted floor (a peeled core can be
-   * shut out): otherwise every reposition can be walked back, exits only free
+   * cracked floor (holes cut you off), tinted floor (a peeled core can be
+   * shut out), paint pots or arrow floor (no way back): otherwise every reposition can be walked back, exits only free
    * space, melt ice and open padlocks, and a peel's landing spot is reachable
    * from where the block started, so a solvable level stays solvable whatever you do.
    */

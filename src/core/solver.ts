@@ -23,7 +23,7 @@
  *     Peels are never forced: the core stays behind and may get in the way.
  *     Cracked floor keeps it safe: the cells a leaving block rests on collapse
  *     whenever it moves off them, now or later, and were unusable until then.
- *     Tinted floor is static, so it does too.
+ *     Tinted and arrow floor are static, so they do too.
  *  2. A block that was just repositioned is not moved again: whatever it could
  *     reach next it could have reached in the previous drag (nothing else
  *     moved), so the pair of moves is never shorter than one. Unless that

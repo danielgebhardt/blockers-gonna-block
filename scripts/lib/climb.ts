@@ -28,6 +28,7 @@ export function obstacleCounts(p: Puzzle) {
     cracks: p.cracks?.length ?? 0,
     paints: p.paints?.length ?? 0,
     orphans: orphanCount(p),
+    flows: p.flows?.length ?? 0,
   };
 }
 
@@ -54,6 +55,7 @@ export function specShortfall(p: Puzzle, spec: Spec): number {
   s += need(c.cracks, spec.cracks) * 3;
   s += need(c.paints, spec.paints) * 3;
   s += need(c.orphans, spec.orphans) * 3;
+  s += need(c.flows, spec.flows) * 3;
   return s;
 }
 

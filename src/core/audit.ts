@@ -12,6 +12,9 @@
  *  - tinted floor patch     -> plain floor (4-connected cells of one colour)
  *  - cracked floor patch    -> solid floor (4-connected cracks)
  *  - paint pot              -> plain floor (4-connected cells of one colour)
+ *  - arrow floor patch      -> plain floor, and (separately) wall: an arrow that
+ *                              plays like either isn't earning its place
+ *                              (4-connected cells pointing the same way)
  *  - layered block          -> replaced by a plain block of its core colour,
  *                              and (separately) of its shell colour
  *
@@ -26,7 +29,7 @@ import type { Puzzle } from './types';
 
 export interface Obstacle {
   name: string;
-  kind: 'wall' | 'axis' | 'ice' | 'layer' | 'shift' | 'lock' | 'plate' | 'close' | 'tint' | 'crack' | 'paint';
+  kind: 'wall' | 'axis' | 'ice' | 'layer' | 'shift' | 'lock' | 'plate' | 'close' | 'tint' | 'crack' | 'paint' | 'flow';
   variants: Puzzle[];
 }
 
@@ -64,7 +67,7 @@ export function obstacleComponents(p: Puzzle): { ch: string; cells: [number, num
 }
 
 /** 4-connected groups of cells (indices into `cells`) where `same(a, b)` links neighbours. */
-export function patches<T extends [number, number, ...number[]]>(cells: T[], same: (a: T, b: T) => boolean = () => true): number[][] {
+export function patches<T extends [number, number, ...unknown[]]>(cells: T[], same: (a: T, b: T) => boolean = () => true): number[][] {
   const seen = new Set<number>();
   const out: number[][] = [];
   cells.forEach((_, i) => {
@@ -161,6 +164,19 @@ export function listObstacles(p: Puzzle): Obstacle[] {
     if (!v.paints.length) delete v.paints;
     const [x, y] = paints[grp[0]];
     obs.push({ name: `paint@${x},${y}`, kind: 'paint', variants: [v] });
+  }
+  const flows = p.flows ?? [];
+  for (const grp of patches(flows, (a, b) => a[2] === b[2])) {
+    const v = clonePuzzle(p);
+    v.flows = flows.filter((_, j) => !grp.includes(j));
+    if (!v.flows.length) delete v.flows;
+    const wall = clonePuzzle(v);
+    for (const j of grp) {
+      const [x, y] = flows[j];
+      wall.grid[y] = wall.grid[y].slice(0, x) + '#' + wall.grid[y].slice(x + 1);
+    }
+    const [x, y] = flows[grp[0]];
+    obs.push({ name: `flow@${x},${y}`, kind: 'flow', variants: [v, wall] });
   }
   return obs;
 }

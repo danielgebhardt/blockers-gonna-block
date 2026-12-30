@@ -27,6 +27,8 @@
  *  - A block that ends a move resting on a paint pot takes the pot's colour
  *    until it is repainted or peels (passing over one mid-drag does nothing).
  *    Being repainted ends the move, like a peel.
+ *  - Arrow floor only lets a block slide onto it in the direction it points;
+ *    a block standing on it may leave it any way (so a route can have no way back).
  *  - Clear every block to win.
  */
 import type { Axis, BlockDef, GateDef, Move, Puzzle, Side } from './types';
@@ -55,6 +57,11 @@ export interface CBlock {
   exitsAt: (ExitOption[] | null)[];
   /** Per anchor: colour of the paint pot(s) the block covers there, or -1. */
   paintAt: Int8Array;
+  /**
+   * Per anchor: directions the floor's arrows let the block step in (bit k =
+   * SIDES[k]). All four without arrow floor; walls and blocks checked elsewhere.
+   */
+  stepAt: Uint8Array;
   start: number;
 }
 
@@ -84,15 +91,18 @@ export interface Compiled {
   crackCells: Int16Array;
   /** Per cell: paint pot colour, or -1. */
   paint: Int8Array;
+  /** Per cell: arrow direction (index into SIDES), or -1. */
+  flow: Int8Array;
   hasLocks: boolean;
   hasPlates: boolean;
   hasClosing: boolean;
   hasTints: boolean;
   hasCracks: boolean;
   hasPaints: boolean;
+  hasFlows: boolean;
   /**
    * Whether a solvable position can become unsolvable (non-monotone gates,
-   * tinted floor after a peel, cracked floor). Enables the in-game dead-end check.
+   * tinted floor after a peel, cracked floor, arrow floor). Enables the in-game dead-end check.
    */
   mayDeadEnd: boolean;
   /**
@@ -136,6 +146,12 @@ export interface IMove {
   g: number;
 }
 
+/** Bits of CBlock.stepAt. */
+const N_BIT = 1;
+const E_BIT = 2;
+const S_BIT = 4;
+const W_BIT = 8;
+
 const axisCode = (a?: Axis): 0 | 1 | 2 => (a === 'h' ? 1 : a === 'v' ? 2 : 0);
 
 export function compile(p: Puzzle): Compiled {
@@ -149,6 +165,18 @@ export function compile(p: Puzzle): Compiled {
   }
   const floor = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && !blocked[y * w + x];
   const inRect = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h;
+
+  const flow = new Int8Array(size).fill(-1);
+  for (const [x, y, dir] of p.flows ?? []) {
+    if (!floor(x, y)) throw new Error('arrow off the floor');
+    const d = SIDES.indexOf(dir);
+    if (d < 0) throw new Error('bad arrow direction');
+    const ci = y * w + x;
+    if (flow[ci] >= 0) throw new Error('duplicate arrow');
+    for (const other of [p.tints, p.cracks, p.paints, p.plates])
+      if (other?.some(([ox, oy]) => ox === x && oy === y)) throw new Error('arrow on other special floor');
+    flow[ci] = d;
+  }
 
   const blocks: CBlock[] = p.blocks.map((def) => {
     const n = def.cells.length;
@@ -214,7 +242,9 @@ export function compile(p: Puzzle): Compiled {
               if (!inRect(cx, cy)) continue;
               if (!floor(cx, cy)) return; // a wall/void cell is in the way
               const ci = cy * w + cx;
-              if (!own.has(ci)) sweep.add(ci);
+              if (own.has(ci)) continue;
+              if (flow[ci] >= 0 && SIDES[flow[ci]] !== g.side) return; // an arrow points another way
+              sweep.add(ci);
             }
           }
           exits.push({ gate: gi, sweep: Int16Array.from(sweep) });
@@ -224,6 +254,25 @@ export function compile(p: Puzzle): Compiled {
     }
     const start = def.y * w + def.x;
     if (!cellsAt[start]) throw new Error('block does not fit at its start position');
+    const stepAt = new Uint8Array(size).fill(15);
+    if (p.flows?.length) {
+      if (cellsAt[start]!.some((ci) => flow[ci] >= 0)) throw new Error('block starts on an arrow');
+      const delta = [-w, 1, w, -1];
+      for (let a = 0; a < size; a++) {
+        const from = cellsAt[a];
+        if (!from) continue;
+        let mask = 0;
+        for (let d = 0; d < 4; d++) {
+          // cells the block slides onto in this step (not those it already covers)
+          const ok = from.every((ci) => {
+            const to = ci + delta[d];
+            return to < 0 || to >= size || flow[to] < 0 || flow[to] === d || from.includes(to);
+          });
+          if (ok) mask |= 1 << d;
+        }
+        stepAt[a] = mask;
+      }
+    }
     return {
       def,
       dx,
@@ -236,6 +285,7 @@ export function compile(p: Puzzle): Compiled {
       cellsAt,
       exitsAt,
       paintAt: new Int8Array(size).fill(-1),
+      stepAt,
       start,
     };
   });
@@ -338,18 +388,21 @@ export function compile(p: Puzzle): Compiled {
     crack,
     crackCells,
     paint,
+    flow,
     hasLocks: p.gates.some((g) => g.lock !== undefined),
     hasPlates: p.gates.some((g) => g.plate !== undefined),
     hasClosing: p.gates.some((g) => g.close !== undefined),
     hasTints: (p.tints?.length ?? 0) > 0,
     hasCracks: crackCells.length > 0,
     hasPaints: (p.paints?.length ?? 0) > 0,
+    hasFlows: (p.flows?.length ?? 0) > 0,
     nonMonotone: p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined || g.close !== undefined),
     mayDeadEnd:
       p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined || g.close !== undefined) ||
       crackCells.length > 0 ||
       (p.tints?.length ?? 0) > 0 ||
-      (p.paints?.length ?? 0) > 0,
+      (p.paints?.length ?? 0) > 0 ||
+      (p.flows?.length ?? 0) > 0,
     layered: blocks.some((b) => b.colors.length > 1),
     group,
     hasSymmetry,
@@ -441,6 +494,15 @@ export function fillOccupancy(c: Compiled, s: State): Int16Array {
 }
 
 /**
+ * Do the floor's arrows let block i step from anchor `a` to the neighbouring
+ * anchor `to`? (Whether the cells are free is `reachable`'s business.)
+ */
+export function arrowsAllow(c: Compiled, i: number, a: number, to: number): boolean {
+  const d = to === a - c.w ? N_BIT : to === a + 1 ? E_BIT : to === a + c.w ? S_BIT : W_BIT;
+  return (c.blocks[i].stepAt[a] & d) !== 0;
+}
+
+/**
  * Anchors block i can reach in one drag (including its current anchor, which
  * is first). Assumes c.occ is filled for the current state.
  */
@@ -476,22 +538,23 @@ export function reachable(c: Compiled, s: State, i: number): Int16Array {
     const a = queue[head++];
     const x = a % w;
     const y = (a - x) / w;
+    const step = b.stepAt[a];
     if (b.axis !== 2) {
-      if (x > 0 && seen[a - 1] !== stamp && fits(a - 1)) {
+      if (x > 0 && step & W_BIT && seen[a - 1] !== stamp && fits(a - 1)) {
         seen[a - 1] = stamp;
         queue[tail++] = a - 1;
       }
-      if (x < maxX && seen[a + 1] !== stamp && fits(a + 1)) {
+      if (x < maxX && step & E_BIT && seen[a + 1] !== stamp && fits(a + 1)) {
         seen[a + 1] = stamp;
         queue[tail++] = a + 1;
       }
     }
     if (b.axis !== 1) {
-      if (y > 0 && seen[a - w] !== stamp && fits(a - w)) {
+      if (y > 0 && step & N_BIT && seen[a - w] !== stamp && fits(a - w)) {
         seen[a - w] = stamp;
         queue[tail++] = a - w;
       }
-      if (y < maxY && seen[a + w] !== stamp && fits(a + w)) {
+      if (y < maxY && step & S_BIT && seen[a + w] !== stamp && fits(a + w)) {
         seen[a + w] = stamp;
         queue[tail++] = a + w;
       }
@@ -725,13 +788,14 @@ export function dragPath(c: Compiled, s: State, i: number, to: number): number[]
     const x = a % c.w;
     const y = Math.floor(a / c.w);
     const nb: number[] = [];
+    const step = b.stepAt[a];
     if (b.axis !== 2) {
-      if (x > 0) nb.push(a - 1);
-      if (x < c.w - b.bw) nb.push(a + 1);
+      if (x > 0 && step & W_BIT) nb.push(a - 1);
+      if (x < c.w - b.bw && step & E_BIT) nb.push(a + 1);
     }
     if (b.axis !== 1) {
-      if (y > 0) nb.push(a - c.w);
-      if (y < c.h - b.bh) nb.push(a + c.w);
+      if (y > 0 && step & N_BIT) nb.push(a - c.w);
+      if (y < c.h - b.bh && step & S_BIT) nb.push(a + c.w);
     }
     for (const n of nb) {
       if (prev.has(n) || !fits(n)) continue;

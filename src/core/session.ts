@@ -70,15 +70,17 @@ export class Session {
    * Par is unaffected: one drag can always reach anywhere two consecutive
    * drags of the same block could (nothing else moved; stopping on a crack in
    * between only makes a hole) unless the first one repainted it, and that
-   * ends the move.
+   * ends the move. A battery pays for a move once, however many drags it
+   * takes, and gets the charge back if the move is cancelled.
    */
   play(m: IMove): boolean {
-    if (this.won || checkMove(this.c, this.state, m)) return false;
+    const from = this.stateFor(m.b);
+    if (this.won || checkMove(this.c, from, m)) return false;
     const last = this.history[this.history.length - 1];
     const before = this.state;
     if (this.extends(m.b)) {
       last.move = m;
-      this.state = applyMove(this.c, this.state, m);
+      this.state = applyMove(this.c, from, m);
       last.painted = this.repainted(before, m);
       // back to where the move started: it never happened (unless a crack gave way meanwhile)
       if (
@@ -87,13 +89,31 @@ export class Session {
         last.before.crumbled === this.state.crumbled &&
         last.before.paint[m.b] === this.state.paint[m.b]
       )
-        this.history.pop();
+        this.state = this.history.pop()!.before;
       return true;
     }
     this.history.push({ move: m, before: cloneState(this.state) });
     this.state = applyMove(this.c, this.state, m);
     this.history[this.history.length - 1].painted = this.repainted(before, m);
     return true;
+  }
+
+  /**
+   * The state as block b's next drag sees it: if that drag carries on the
+   * current move, its battery has the charge that move used back (so a block
+   * put down with its last charge can still be carried on).
+   */
+  stateFor(b: number): State {
+    if (this.c.blocks[b].charge < 0 || !this.extends(b)) return this.state;
+    const s = cloneState(this.state);
+    s.used[b]--;
+    return s;
+  }
+
+  /** The block with a battery whose current move can still be carried on, or -1. */
+  get freeBlock(): number {
+    const last = this.history[this.history.length - 1];
+    return last && this.c.blocks[last.move.b].charge >= 0 && this.extends(last.move.b) ? last.move.b : -1;
   }
 
   /** Did reposition m (from state `before`) change its block's colour? */

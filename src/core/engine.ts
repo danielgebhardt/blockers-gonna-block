@@ -27,6 +27,8 @@
  *  - A block that ends a move resting on a paint pot takes the pot's colour
  *    until it is repainted or peels (passing over one mid-drag does nothing).
  *    Being repainted ends the move, like a peel.
+ *  - A block with a battery (charge n) can make n moves; leaving and peeling
+ *    each use one too. At zero it is stuck where it is.
  *  - Clear every block to win.
  */
 import type { Axis, BlockDef, GateDef, Move, Puzzle, Side } from './types';
@@ -49,6 +51,8 @@ export interface CBlock {
   /** 0 = free, 1 = horizontal only, 2 = vertical only. */
   axis: 0 | 1 | 2;
   ice: number;
+  /** Battery: moves this block can make in all, or -1 for no battery. */
+  charge: number;
   /** Per anchor: cell indices if the block fits statically, else null. */
   cellsAt: (Int16Array | null)[];
   /** Per anchor: geometrically possible exits (colour checked later). */
@@ -90,9 +94,11 @@ export interface Compiled {
   hasTints: boolean;
   hasCracks: boolean;
   hasPaints: boolean;
+  /** Largest battery on the board (0 = no block has one). */
+  maxCharge: number;
   /**
    * Whether a solvable position can become unsolvable (non-monotone gates,
-   * tinted floor after a peel, cracked floor). Enables the in-game dead-end check.
+   * tinted floor after a peel, cracked floor, batteries). Enables the in-game dead-end check.
    */
   mayDeadEnd: boolean;
   /**
@@ -127,6 +133,8 @@ export interface State {
    * for its own colour. Never equal to the layer's own colour (normalised).
    */
   paint: Int8Array;
+  /** Moves used per block with a battery (always 0 for blocks without one). */
+  used: Uint8Array;
 }
 
 /** Internal move: anchor index, gate (-1 = plain reposition). */
@@ -223,6 +231,10 @@ export function compile(p: Puzzle): Compiled {
       }
     }
     const start = def.y * w + def.x;
+    if (def.charge !== undefined) {
+      if (!Number.isInteger(def.charge) || def.charge < 1 || def.charge > 9) throw new Error('bad charge');
+      if (def.charge < def.colors.length) throw new Error('charge too low to ever leave');
+    }
     if (!cellsAt[start]) throw new Error('block does not fit at its start position');
     return {
       def,
@@ -233,6 +245,7 @@ export function compile(p: Puzzle): Compiled {
       colors: def.colors.slice(),
       axis: ax,
       ice: def.ice ?? 0,
+      charge: def.charge ?? -1,
       cellsAt,
       exitsAt,
       paintAt: new Int8Array(size).fill(-1),
@@ -296,7 +309,7 @@ export function compile(p: Puzzle): Compiled {
 
   // Identical blocks are interchangeable: the solver canonicalises them.
   const sig = blocks.map((b) =>
-    JSON.stringify([b.def.cells, b.colors, b.axis, b.ice]),
+    JSON.stringify([b.def.cells, b.colors, b.axis, b.ice, b.charge]),
   );
   const group = new Int16Array(blocks.length);
   const seenSig = new Map<string, number>();
@@ -344,12 +357,14 @@ export function compile(p: Puzzle): Compiled {
     hasTints: (p.tints?.length ?? 0) > 0,
     hasCracks: crackCells.length > 0,
     hasPaints: (p.paints?.length ?? 0) > 0,
+    maxCharge: Math.max(0, ...blocks.map((b) => b.charge)),
     nonMonotone: p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined || g.close !== undefined),
     mayDeadEnd:
       p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined || g.close !== undefined) ||
       crackCells.length > 0 ||
       (p.tints?.length ?? 0) > 0 ||
-      (p.paints?.length ?? 0) > 0,
+      (p.paints?.length ?? 0) > 0 ||
+      blocks.some((b) => b.charge >= 0),
     layered: blocks.some((b) => b.colors.length > 1),
     group,
     hasSymmetry,
@@ -367,13 +382,14 @@ export function initialState(c: Compiled): State {
     exits: 0,
     crumbled: 0,
     paint: new Int8Array(c.blocks.length).fill(-1),
+    used: new Uint8Array(c.blocks.length),
   };
   c.blocks.forEach((b, i) => (s.pos[i] = b.start));
   return s;
 }
 
 export function cloneState(s: State): State {
-  return { pos: s.pos.slice(), layer: s.layer.slice(), exits: s.exits, crumbled: s.crumbled, paint: s.paint.slice() };
+  return { pos: s.pos.slice(), layer: s.layer.slice(), exits: s.exits, crumbled: s.crumbled, paint: s.paint.slice(), used: s.used.slice() };
 }
 
 export const isWon = (s: State) => s.pos.every((p) => p < 0);
@@ -400,7 +416,12 @@ export const gateColor = (c: Compiled, s: State, g: number) => {
 /** Remaining ice on a block (0 = free to move). */
 export const iceLeft = (c: Compiled, s: State, i: number) => Math.max(0, c.blocks[i].ice - s.exits);
 
-export const canMove = (c: Compiled, s: State, i: number) => s.pos[i] >= 0 && c.blocks[i].ice <= s.exits;
+/** Moves left in block i's battery (Infinity without one). */
+export const chargeLeft = (c: Compiled, s: State, i: number) =>
+  c.blocks[i].charge < 0 ? Infinity : Math.max(0, c.blocks[i].charge - s.used[i]);
+
+export const canMove = (c: Compiled, s: State, i: number) =>
+  s.pos[i] >= 0 && c.blocks[i].ice <= s.exits && (c.blocks[i].charge < 0 || s.used[i] < c.blocks[i].charge);
 
 /** Occupancy value of a collapsed crack (a hole): blocks everything, belongs to no block. */
 export const HOLE = -1;
@@ -605,6 +626,7 @@ export function exitMoves(c: Compiled, s: State, finalOnly = false): IMove[] {
 /** Apply a move known to be legal. Returns a new state. */
 export function applyMove(c: Compiled, s: State, m: IMove): State {
   const n = cloneState(s);
+  if (c.blocks[m.b].charge >= 0) n.used[m.b]++;
   if (c.hasCracks) {
     const to = m.g >= 0 && isFinalLayer(c, s, m.b) ? -1 : m.a;
     n.crumbled = crumbleAfter(c, m.b, s.pos[m.b], to, s.crumbled);
@@ -616,6 +638,7 @@ export function applyMove(c: Compiled, s: State, m: IMove): State {
     n.pos[m.b] = -1;
     n.exits++;
     n.paint[m.b] = -1;
+    n.used[m.b] = 0;
   } else {
     n.pos[m.b] = m.a;
     n.layer[m.b]++;
@@ -629,7 +652,7 @@ export function applyMove(c: Compiled, s: State, m: IMove): State {
 export function checkMove(c: Compiled, s: State, m: IMove): string | null {
   if (m.b < 0 || m.b >= c.blocks.length) return 'no such block';
   if (s.pos[m.b] < 0) return 'block already gone';
-  if (!canMove(c, s, m.b)) return 'block is frozen';
+  if (!canMove(c, s, m.b)) return chargeLeft(c, s, m.b) === 0 ? 'battery is flat' : 'block is frozen';
   fillOccupancy(c, s);
   const r = reachable(c, s, m.b);
   if (!r.includes(m.a)) return 'target not reachable';
@@ -671,7 +694,10 @@ export function stateKey(c: Compiled, s: State): string {
   const n = s.pos.length;
   const codes = new Array<number>(n);
   const P = c.hasPaints ? 11 : 1;
-  for (let i = 0; i < n; i++) codes[i] = s.pos[i] < 0 ? 0 : (s.pos[i] * 4 + s.layer[i]) * P + s.paint[i] + 2; // paint -1 when P = 1: the old codes
+  const Q = c.maxCharge + 1;
+  // paint is -1 when P = 1 and used is 0 when Q = 1: the old codes
+  for (let i = 0; i < n; i++)
+    codes[i] = s.pos[i] < 0 ? 0 : ((s.pos[i] * 4 + s.layer[i]) * P + s.paint[i] + 1) * Q + s.used[i] + 1;
   if (c.hasSymmetry) {
     // sort codes within each symmetry group, keep group order stable
     const byGroup = new Map<number, number[]>();
@@ -748,7 +774,7 @@ export function dragPath(c: Compiled, s: State, i: number, to: number): number[]
 /**
  * Relaxed clearability: can every block leave using exits only, if gates
  * accepted any colour of their cycle at any time, pressure plates were always
- * held, closing gates never closed, cracked cells a leaving block rested on
+ * held, closing gates never closed, batteries never ran out, cracked cells a leaving block rested on
  * stayed floor, and a block counted as gone (and opened padlocks) as soon as
  * it could leave/peel? This over-approximates what exit-only play
  * can achieve, so `false` proves at least one reposition is still needed.
@@ -756,7 +782,7 @@ export function dragPath(c: Compiled, s: State, i: number, to: number): number[]
  */
 export function relaxedClear(c: Compiled, s: State): boolean {
   const B = c.blocks.length;
-  const t: State = { pos: s.pos.slice(), layer: s.layer, exits: s.exits, crumbled: s.crumbled, paint: s.paint };
+  const t: State = { pos: s.pos.slice(), layer: s.layer, exits: s.exits, crumbled: s.crumbled, paint: s.paint, used: s.used };
   fillOccupancy(c, t);
   let alive = 0;
   for (let i = 0; i < B; i++) if (t.pos[i] >= 0) alive++;

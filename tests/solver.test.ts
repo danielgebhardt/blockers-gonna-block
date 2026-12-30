@@ -50,6 +50,15 @@ const paintSpecs: Spec[] = [
   { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 2, domino: 3, V3: 1 }, paints: [1, 2], ice: [1, 1], walls: [0, 1], orphans: [1, 2] },
 ];
 
+/** Batteries, alone and with layers, one-way blocks, ice, padlocks, tints and cracks. */
+const chargeSpecs: Spec[] = [
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 6], shapes: { mono: 1, domino: 3, V3: 1 }, charged: [1, 3] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { domino: 3, V3: 1 }, charged: [2, 4], layered: [1, 2] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [5, 6], shapes: { domino: 3, V3: 1 }, charged: [1, 3], ice: [1, 1], oneway: [0, 1] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 1, domino: 3 }, charged: [1, 3], locks: [1, 1], tints: [1, 3] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 1, domino: 3 }, charged: [1, 2], cracks: [1, 3] },
+];
+
 function crossCheck(list: Spec[], perSpec: number, seed: number): number {
   const rng = mulberry32(seed);
   let checked = 0;
@@ -82,6 +91,34 @@ describe('solver is exact', () => {
 
   it('... and with paint pots (a repaint may be followed by another drag of the same block)', () => {
     expect(crossCheck(paintSpecs, 10, 4321)).toBeGreaterThan(20);
+  }, 180_000);
+
+  it('... and with batteries', () => {
+    expect(crossCheck(chargeSpecs, 20, 9876)).toBeGreaterThan(40);
+  }, 180_000);
+
+  it('... and when the last drag of a battery block can still be carried on (free)', () => {
+    // reference: carrying on = any drag of that block from the refunded state, else play on as things stand
+    const rng = mulberry32(2024);
+    let rescued = 0;
+    let alive = 0;
+    for (const spec of chargeSpecs)
+      for (let i = 0; i < 25; i++) {
+        const c = compile(construct(rng, spec));
+        const s0 = initialState(c);
+        const ms = legalMoves(c, s0).filter((m) => m.g < 0 && c.blocks[m.b].charge >= 0);
+        if (!ms.length) continue;
+        const m = ms[Math.floor(rng() * ms.length)];
+        const s = applyMove(c, s0, m);
+        const refunded = { ...s, used: s0.used };
+        const asIs = solve(c, s).solvable;
+        const ref = asIs || legalMoves(c, refunded).some((n) => n.b === m.b && solve(c, applyMove(c, refunded, n)).solvable);
+        expect(solve(c, s, { free: m.b }).solvable).toBe(ref);
+        if (ref) alive++;
+        if (ref && !asIs) rescued++;
+      }
+    expect(alive).toBeGreaterThan(20);
+    expect(rescued).toBeGreaterThan(3);
   }, 180_000);
 });
 

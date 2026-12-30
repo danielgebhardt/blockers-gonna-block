@@ -301,7 +301,7 @@ export function construct(rng: Rng, spec: Spec, sparse = false): Puzzle {
     if (p.blocks.length < (sparse ? 4 : spec.blocks[0])) continue;
     decorate(rng, p, spec, colors);
     normalisePlatesLocks(p);
-    if (!staticOk(p) || !tintsOk(p) || !paintsOk(p)) continue;
+    if (!staticOk(p) || !tintsOk(p) || !paintsOk(p) || !chargesOk(p)) continue;
     try {
       compile(p);
     } catch {
@@ -342,6 +342,7 @@ export function decorate(rng: Rng, p: Puzzle, spec: Spec, colors: number[]) {
       if (!staticOk(p)) b.colors = [b.colors[1]];
     }
   }
+  for (const i of take(spec.charged)) p.blocks[i].charge = randomCharge(rng, p.blocks[i]);
   if (spec.locks) {
     const n = randInt(rng, ...spec.locks);
     for (const g of shuffle(rng, p.gates.slice()).slice(0, n)) addLock(rng, p, g);
@@ -371,6 +372,13 @@ export function decorate(rng: Rng, p: Puzzle, spec: Spec, colors: number[]) {
     for (const i of shuffle(rng, p.blocks.map((_, k) => k)).slice(0, n)) orphan(rng, p, i);
   }
 }
+
+/** A battery that lets the block leave with 0-2 moves to spare (more hardly ever matters). */
+export const randomCharge = (rng: Rng, b: BlockDef) => b.colors.length + randInt(rng, 0, 2);
+
+/** Batteries can pay for every layer, and never share a block with ice (both draw a counter). */
+export const chargesOk = (p: Puzzle) =>
+  p.blocks.every((b) => b.charge === undefined || (b.charge >= b.colors.length && !b.ice));
 
 const key = (x: number, y: number) => `${x},${y}`;
 

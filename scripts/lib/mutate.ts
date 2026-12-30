@@ -19,6 +19,8 @@ import {
   addLock,
   addTint,
   addPaint,
+  chargesOk,
+  randomCharge,
   orphan,
   orphanColors,
   orphanCount,
@@ -158,7 +160,7 @@ const ops: [Op, number][] = [
     (rng, p0, spec) => {
       const p = clone(p0);
       if (p.blocks.length > spec.blocks[0] && rng() < 0.5) {
-        const plain = p.blocks.map((b, i) => [b, i] as const).filter(([b]) => !b.axis && !b.ice && b.colors.length === 1);
+        const plain = p.blocks.map((b, i) => [b, i] as const).filter(([b]) => !b.axis && !b.ice && b.charge === undefined && b.colors.length === 1);
         if (!plain.length) return null;
         p.blocks.splice(pick(rng, plain)[1], 1);
         // ice counts may now exceed the blocks that can leave
@@ -271,8 +273,30 @@ const ops: [Op, number][] = [
       if (spec.cracks && spec.cracks[1] > 0) choices.push('crack', 'crack');
       if (spec.paints && spec.paints[1] > 0) choices.push('paint', 'paint');
       if (spec.orphans && spec.orphans[1] > 0) choices.push('orphan');
+      if (spec.charged && spec.charged[1] > 0) choices.push('charge', 'charge');
       if (!choices.length) return null;
       const what = pick(rng, choices);
+      if (what === 'charge') {
+        const on = p.blocks.filter((b) => b.charge !== undefined);
+        const off = p.blocks.filter((b) => b.charge === undefined && !b.ice);
+        const r = rng();
+        if (off.length && on.length < spec.charged![1] && (!on.length || r < 0.3)) {
+          const b = pick(rng, off);
+          b.charge = randomCharge(rng, b);
+        } else if (on.length && r < 0.65) {
+          // one move more or fewer
+          const b = pick(rng, on);
+          b.charge! += rng() < 0.6 ? -1 : 1;
+          if (b.charge! > b.colors.length + 3) return null;
+        } else if (on.length && off.length && r < 0.85) {
+          // hand the battery to another block
+          delete pick(rng, on).charge;
+          const b = pick(rng, off);
+          b.charge = randomCharge(rng, b);
+        } else if (on.length > spec.charged![0]) delete pick(rng, on).charge;
+        else return null;
+        return chargesOk(p) ? p : null;
+      }
       if (what === 'paint') {
         const pots = p.paints ?? [];
         const n = pots.length;
@@ -497,6 +521,7 @@ const ops: [Op, number][] = [
           const opts = usedColors(p).filter((c) => c !== b.colors[0] && hasFittingGate(p, b.cells, c, b.axis));
           if (!opts.length) return null;
           b.colors = [pick(rng, opts), b.colors[0]];
+          if (b.charge !== undefined) b.charge++; // the peel uses one
         }
       } else {
         const gi = randInt(rng, 0, p.gates.length - 1);
@@ -545,7 +570,7 @@ export function mutate(rng: Rng, p: Puzzle, spec: Spec): Puzzle {
     const q = op(rng, p, spec);
     if (!q) continue;
     if (q.tints || q.cracks || q.paints) normalisePlatesLocks(q);
-    if (staticOk(q) && tintsOk(q) && paintsOk(q)) return q;
+    if (staticOk(q) && tintsOk(q) && paintsOk(q) && chargesOk(q)) return q;
   }
   return p;
 }

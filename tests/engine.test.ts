@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyMove,
+  chargeLeft,
   checkMove,
   compile,
   fromMove,
@@ -554,5 +555,70 @@ describe('paint pots', () => {
   it('each pot patch is an obstacle', () => {
     const q: Puzzle = { ...p, w: 6, grid: ['......'], paints: [[2, 0, 1], [3, 0, 1], [5, 0, 1]] };
     expect(listObstacles(q).filter((o) => o.kind === 'paint').map((o) => o.name)).toEqual(['paint@2,0', 'paint@5,0']);
+  });
+});
+
+describe('batteries', () => {
+  const ONE: [number, number][] = [[0, 0]];
+  // 4x2: a red mono with a battery at (0,0), red gate east on row 0; a blue mono in the way at (3,0), blue gate west on row 1
+  const p = (charge?: number): Puzzle => ({
+    w: 4,
+    h: 2,
+    grid: ['....', '....'],
+    blocks: [
+      { cells: ONE, x: 0, y: 0, colors: [0], ...(charge ? { charge } : {}) },
+      { cells: ONE, x: 3, y: 0, colors: [1] },
+    ],
+    gates: [
+      { side: 'E', start: 0, len: 1, colors: [0] },
+      { side: 'W', start: 1, len: 1, colors: [1] },
+    ],
+  });
+
+  it('every move uses one; at zero the block is stuck', () => {
+    const c = compile(p(2));
+    let s = initialState(c);
+    expect(chargeLeft(c, s, 0)).toBe(2);
+    expect(chargeLeft(c, s, 1)).toBe(Infinity);
+    s = applyMove(c, s, fromMove(c, { b: 0, x: 1, y: 0 }));
+    s = applyMove(c, s, fromMove(c, { b: 0, x: 0, y: 0 }));
+    expect(chargeLeft(c, s, 0)).toBe(0);
+    expect(checkMove(c, s, fromMove(c, { b: 0, x: 1, y: 0 }))).toBe('battery is flat');
+    expect(legalMoves(c, s).every((m) => m.b === 1)).toBe(true);
+    expect(solve(c, s).solvable).toBe(false);
+    expect(c.mayDeadEnd).toBe(true);
+  });
+
+  it('leaving uses the last charge', () => {
+    const c = compile(p(1));
+    const r = solve(c);
+    expect(r.moves.length).toBe(2);
+    expect(r.moves[0].b).toBe(1);
+  });
+
+  it('a peel uses one, so a battery must cover every layer', () => {
+    const q = p(1);
+    q.blocks[0].colors = [1, 0];
+    expect(() => compile(q)).toThrow('charge too low');
+    q.blocks[0].charge = 2;
+    expect(solve(compile(q)).moves.length).toBe(3);
+    expect(() => compile(p(10))).toThrow('bad charge');
+  });
+
+  it('blocks that differ only in charge are not interchangeable, and the charge used is part of the state', () => {
+    const q = p(2);
+    q.blocks[1] = { cells: ONE, x: 3, y: 0, colors: [0], charge: 3 };
+    const c = compile(q);
+    expect(c.hasSymmetry).toBe(false);
+    const s = initialState(c);
+    const there = applyMove(c, s, fromMove(c, { b: 0, x: 1, y: 0 }));
+    const back = applyMove(c, there, fromMove(c, { b: 0, x: 0, y: 0 }));
+    expect(stateKey(c, back)).not.toBe(stateKey(c, s));
+  });
+
+  it('the audit takes each battery out in turn', () => {
+    expect(listObstacles(p(2)).filter((o) => o.kind === 'charge').map((o) => o.name)).toEqual(['charge#0']);
+    // it changes nothing here: decoration
+    expect(auditPuzzle(p(2), 2)[0].matters).toBe(false);
   });
 });

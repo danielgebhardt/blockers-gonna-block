@@ -43,6 +43,7 @@ export function ascii(p: Puzzle): string {
         b.colors.map((c) => COLOR_LETTERS[c]).join('>'),
         b.axis ? `axis:${b.axis}` : '',
         b.ice ? `ice:${b.ice}` : '',
+        b.charge !== undefined ? `charge:${b.charge}` : '',
       ].filter(Boolean);
       return `#${i}@${b.x},${b.y} ${tags.join(' ')}`;
     })

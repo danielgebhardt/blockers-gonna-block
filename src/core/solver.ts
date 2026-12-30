@@ -30,7 +30,10 @@
  *     moved), so the pair of moves is never shorter than one. Unless that
  *     drag repainted it: its colour (and so where it may go and leave) changed.
  *
- *  3. A block with a battery needs a charge for every layer it still has, so a
+ *  3. Of two positions that differ only in battery charge, one reached in no
+ *     more moves and with no less charge anywhere is at least as good, so the
+ *     other is dropped.
+ *  4. A block with a battery needs a charge for every layer it still has, so a
  *     move that would leave it with fewer is never made (it could not leave).
  *
  * Before searching, a static check proves some levels unsolvable at once: a
@@ -188,6 +191,8 @@ class Pool {
   lo: Int32Array;
   flags: Uint8Array;
   crum: Int32Array;
+  /** With batteries: next node whose position is the same but for the charge used. */
+  next: Int32Array;
   constructor(B: number) {
     this.B = B;
     this.codes = new Int16Array(this.cap * B);
@@ -198,6 +203,7 @@ class Pool {
     this.lo = new Int32Array(this.cap);
     this.flags = new Uint8Array(this.cap);
     this.crum = new Int32Array(this.cap);
+    this.next = new Int32Array(this.cap);
   }
   alloc(): number {
     if (this.n === this.cap) {
@@ -215,6 +221,7 @@ class Pool {
       this.lo = grow(this.lo);
       this.flags = grow(this.flags);
       this.crum = grow(this.crum);
+      this.next = grow(this.next);
     }
     return this.n++;
   }
@@ -222,6 +229,7 @@ class Pool {
 
 const F_REFINED = 1;
 const F_PEEL = 2; // last move was a peel
+const F_WORSE = 8; // dropped: the same position is reachable with more charge left, no later
 const F_PAINT = 4; // last move repainted the block it moved
 
 const packMove = (m: IMove) => m.b | (m.a << 5) | ((m.g + 1) << 20);
@@ -338,6 +346,48 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
   };
   const hOf = (codes: Int16Array, off: number) => layersTotal(codes, off) + unmatched(codes, off);
 
+  /** With batteries: hash of a position without the charge used -> first of its nodes. */
+  const twins = c.maxCharge ? new Table() : null;
+  /**
+   * Is a new node (its codes at `off`) no better than one already found for the
+   * same position? If not, drop the ones it beats and add it to the list.
+   */
+  const outclassed = (n: number, g: number): boolean => {
+    const codes = pool.codes;
+    const off = n * B;
+    let hi = crumbKey(pool.crum[n], z.chi);
+    let lo = crumbKey(pool.crum[n], z.clo);
+    for (let i = 0; i < B; i++) {
+      const v = codes[off + i];
+      if (!v) continue;
+      const v0 = v - codeUsed(v, Q);
+      hi = (hi + z.hi[grp[i]][v0]) | 0;
+      lo = (lo + z.lo[grp[i]][v0]) | 0;
+    }
+    const first = twins!.get(hi, lo);
+    for (let m = first; m !== -1; m = pool.next[m]) {
+      if (pool.flags[m] & F_WORSE) continue;
+      let less = false;
+      let more = false;
+      let same = true;
+      for (let i = 0; i < B && same; i++) {
+        const a = codes[m * B + i];
+        const b = codes[off + i];
+        if (a === b) continue;
+        // identical blocks may have swapped places: then don't compare
+        if (!a || !b || a - codeUsed(a, Q) !== b - codeUsed(b, Q)) same = false;
+        else if (a < b) less = true;
+        else more = true;
+      }
+      if (!same) continue;
+      if (!more && pool.g[m] <= g) return true;
+      if (!less && pool.g[m] >= g) pool.flags[m] |= F_WORSE;
+    }
+    pool.next[n] = first;
+    twins!.set(hi, lo, n);
+    return false;
+  };
+
   // root
   const r = pool.alloc();
   let hi0 = 0;
@@ -412,6 +462,10 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     pool.lo[n] = lo;
     pool.flags[n] = (peel ? F_PEEL : 0) | (painted ? F_PAINT : 0);
     pool.crum[n] = cm;
+    if (twins && outclassed(n, g)) {
+      pool.n--;
+      return -1;
+    }
     table.set(hi, lo, n);
     const h = hOf(codes, n * B);
     if (h === 0) return n; // goal
@@ -432,7 +486,7 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     if (f >= buckets.length) return { solvable: false, moves: [], imoves: [], nodes };
     const n = buckets[f].pop()!;
     const key = table.get(pool.hi[n], pool.lo[n]);
-    if (key !== n) continue; // superseded by a cheaper path
+    if (key !== n || pool.flags[n] & F_WORSE) continue; // superseded by a cheaper path, or by more charge
     stateFromCodes(pool.codes, n * B, B, s, pool.crum[n], P, Q);
     // carrying on the last drag is only possible first, so an exit must not be forced ahead of it
     const atRoot = n === r && free >= 0;

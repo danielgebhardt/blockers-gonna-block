@@ -115,6 +115,17 @@ describe('batteries in play', () => {
     expect(mv(s, 0, 2, 0)).toBe(false);
   });
 
+  it('the drag home that cancels a move is known while the move can be carried on', () => {
+    const s = new Session(lvl(1));
+    expect(s.cancelMove()).toBe(null);
+    mv(s, 0, 1, 0);
+    expect(s.cancelMove()).toEqual({ b: 0, a: 0, g: -1 });
+    mv(s, 1, 2, 1);
+    expect(s.cancelMove()).toEqual({ b: 1, a: 7, g: -1 });
+    mv(s, 0, 3, 0, 0); // flat: refused
+    expect(s.moves).toBe(2);
+  });
+
   it('dragging it home, undo and restart give the charge back', () => {
     const s = new Session(lvl(2));
     mv(s, 0, 1, 0);

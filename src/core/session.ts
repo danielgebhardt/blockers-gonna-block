@@ -116,6 +116,17 @@ export class Session {
     return last && this.c.blocks[last.move.b].charge >= 0 && this.extends(last.move.b) ? last.move.b : -1;
   }
 
+  /** The drag that would cancel the current move (block straight back home), or null. */
+  cancelMove(): IMove | null {
+    const last = this.history[this.history.length - 1];
+    if (!last || !this.extends(last.move.b)) return null;
+    const m = { b: last.move.b, a: last.before.pos[last.move.b], g: -1 };
+    const from = this.stateFor(m.b);
+    if (checkMove(this.c, from, m)) return null;
+    const home = applyMove(this.c, from, m);
+    return home.crumbled === last.before.crumbled && home.paint[m.b] === last.before.paint[m.b] ? m : null;
+  }
+
   /** Did reposition m (from state `before`) change its block's colour? */
   private repainted(before: State, m: IMove): boolean {
     return m.g < 0 && blockColor(this.c, before, m.b) !== blockColor(this.c, this.state, m.b);

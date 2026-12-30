@@ -813,19 +813,30 @@ export class PlayScene extends Phaser.Scene {
   }
 
   private async solveCurrent(): Promise<IMove[] | null | 'unknown'> {
-    const s = this.session.state;
     // carrying on the last drag of a battery block is free, which can save a position that is lost otherwise
     const free = this.session.freeBlock;
-    const plain = stateKey(this.session.c, s);
+    const res = await this.solveState(this.session.state, free, free < 0 ? null : this.session.stateFor(free));
+    if (res !== null || free < 0) return res;
+    // so can dragging it back home, which gives the charge back
+    const home = this.session.cancelMove();
+    if (!home) return null;
+    const back = await this.solveState(this.session.history[this.session.history.length - 1].before, -1, null);
+    return Array.isArray(back) ? [home, ...back] : back;
+  }
+
+  /** Solve from s; `free` is a battery block whose drag can be carried on, seen from state `carry` (see Session.stateFor). */
+  private async solveState(s: State, free: number, carry: State | null): Promise<IMove[] | null | 'unknown'> {
+    const c = this.session.c;
+    const plain = stateKey(c, s);
     const key = free < 0 ? plain : `${plain}|${free}`;
     const cached = this.hintCache.get(key) ?? this.hintCache.get(plain);
     if (cached) return cached;
     const r = await solveFrom(this.level.id, this.level, s, free);
     if (r.solvable === null) return 'unknown';
     if (!r.solvable) return null;
-    if (free >= 0 && r.moves[0]?.b === free) {
+    if (carry && r.moves[0]?.b === free) {
       this.hintCache.set(key, r.moves);
-      this.cacheSolution(applyMove(this.session.c, this.session.stateFor(free), r.moves[0]), r.moves.slice(1));
+      this.cacheSolution(applyMove(c, carry, r.moves[0]), r.moves.slice(1));
     } else this.cacheSolution(s, r.moves);
     return r.moves;
   }

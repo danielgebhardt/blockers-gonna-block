@@ -914,6 +914,33 @@ export function drawSetEmblem(g: G, set: number, cs: number): number {
     drawPaint(g, 0, 0, 1, cs);
     return cs;
   }
+  if (set >= 13 && set <= 15) {
+    g.fillStyle(0xe9e2d4, 1);
+    g.fillRoundedRect(0, 0, cs, cs, cs * 0.12);
+    const ink = 0x5b6b86;
+    g.fillStyle(ink, 1);
+    if (set === 13) {
+      // an arrow tile
+      g.fillRect(cs * 0.18, cs * 0.42, cs * 0.36, cs * 0.16);
+      g.fillTriangle(cs * 0.5, cs * 0.22, cs * 0.5, cs * 0.78, cs * 0.84, cs * 0.5);
+    } else if (set === 14) {
+      // a battery with one bar left
+      g.fillRoundedRect(cs * 0.14, cs * 0.3, cs * 0.64, cs * 0.4, cs * 0.07);
+      g.fillRect(cs * 0.78, cs * 0.42, cs * 0.08, cs * 0.16);
+      g.fillStyle(0xe9e2d4, 1);
+      g.fillRect(cs * 0.2, cs * 0.36, cs * 0.52, cs * 0.28);
+      g.fillStyle(COLORS[0].base, 1);
+      g.fillRect(cs * 0.23, cs * 0.39, cs * 0.14, cs * 0.22);
+    } else {
+      // a raised post beside a lowered one
+      g.fillEllipse(cs * 0.7, cs * 0.72, cs * 0.3, cs * 0.16);
+      g.fillRect(cs * 0.17, cs * 0.28, cs * 0.28, cs * 0.44);
+      g.fillEllipse(cs * 0.31, cs * 0.72, cs * 0.28, cs * 0.16);
+      g.fillStyle(COLORS[2].base, 1);
+      g.fillEllipse(cs * 0.31, cs * 0.28, cs * 0.28, cs * 0.16);
+    }
+    return cs;
+  }
   const look = looks[set - 1] ?? looks[0];
   drawBlock(g, look, cs);
   return (Math.max(...look.cells.map((c) => c[0])) + 1) * cs;

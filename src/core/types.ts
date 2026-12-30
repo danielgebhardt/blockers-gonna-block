@@ -25,6 +25,11 @@ export interface BlockDef {
   axis?: Axis;
   /** Frozen: cannot move until this many blocks have left the board. */
   ice?: number;
+  /**
+   * Battery: how many moves this block has left (leaving and peeling each use
+   * one too). At zero it is stuck where it is.
+   */
+  charge?: number;
 }
 
 export interface GateDef {
@@ -88,6 +93,17 @@ export interface Puzzle {
    * repainted or the layer peels. Passing over one mid-drag does nothing.
    */
   paints?: [number, number, number][];
+  /**
+   * Arrow floor cells [x, y, direction]: a block may only move onto one in the
+   * direction it points (N = up). It may leave it in any direction.
+   */
+  flows?: [number, number, Side][];
+  /**
+   * Posts [x, y, phase]: phase 0 starts down, 1 starts up, and every post swaps
+   * each time a block leaves the board (peels don't count). A raised post can't
+   * be moved onto; one under a block stays down until the block moves off.
+   */
+  posts?: [number, number, 0 | 1][];
 }
 
 /**

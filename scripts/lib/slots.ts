@@ -2,7 +2,8 @@
  * The level slots: board size, what may appear, and how hard it must be.
  *
  * Sets: Basics (10), then 30 each of Stonework, One Way, Deep Freeze, Layers,
- * Shifting Gates, Lock & Key, Pressure Plates, Closing Time, Colour Coded, Cracking Up, Paint Pots.
+ * Shifting Gates, Lock & Key, Pressure Plates, Closing Time, Colour Coded, Cracking Up, Paint Pots,
+ * Go With the Flow, Running on Empty, Ups and Downs.
  * Positions 1-5 of the first six sets are the first release (frozen).
  * Later positions come in waves of five that ramp like the first five, with a
  * small bump per wave, and increasingly mix in obstacles from earlier sets.
@@ -96,6 +97,9 @@ const NAMES: Record<string, string[]> = {
     'Second Coat', 'Gloss', 'Matt Finish', 'Spray Booth', 'Colour Match', 'Mixing Pot', 'Paint Shop',
     'Splatter', 'Pigment', 'Watercolour', 'Whitewash', 'Quick Dry', 'Disguise', 'Camouflage', 'Overcoat',
     'Final Coat', 'Masterpiece'],
+  flow: ['Downstream', 'Current Affairs', 'Riptide', 'Upstream', 'Whirlpool', 'Drift', 'Eddy', 'Millrace', 'Tailwind', 'Headwind', 'Slipstream', 'Undertow', 'Rapids', 'Confluence', 'Meander', 'Tributary', 'Oxbow', 'Backwater', 'Estuary', 'Weir', 'Jet Stream', 'Log Flume', 'White Water', 'Crosscurrent', 'Gulf Stream', 'Against the Tide', 'Watershed', 'Spillway', 'Swept Away', 'Waterfall'],
+  charge: ['Low Battery', 'Half Charge', 'Power Saver', 'Running Low', 'Last Legs', 'Trickle Charge', 'Fuel Gauge', 'Fumes', 'Reserve Tank', 'Dead Battery', 'Short Circuit', 'Jump Start', 'Energy Saver', 'Standby Mode', 'Brownout', 'Flat Out', 'Second Wind', 'Out of Puff', 'Rationed', 'Spare Change', 'Economy Mode', 'Burnout', 'Blackout', 'Final Push', 'One Percent', 'Winding Down', 'Out of Juice', 'Conserve', 'Power Cut', 'Empty'],
+  posts: ['Bollards', 'Up Periscope', 'Whack-a-Mole', 'Pistons', 'Jack-in-the-Box', 'Pop-Up', 'Trampoline', 'Yo-Yo', 'Hopscotch', 'Pogo', 'High and Low', 'Rise and Fall', 'Stalagmites', 'Car Park', 'Bouncer', 'Swings', 'Roundabouts', 'Odds and Evens', 'Musical Chairs', 'Ebb and Flow', 'Organ Pipes', 'Picket Fence', 'Off-Beat', 'Syncopation', 'Duck and Cover', 'Alternating Current', 'Tick Tock', 'Flip-Flop', 'Mexican Wave', 'What Goes Up'],
 };
 
 const TIPS: Record<string, string> = {
@@ -110,6 +114,9 @@ const TIPS: Record<string, string> = {
   tint: 'Tinted floor only lets blocks of its own colour onto it. Every other block has to go round, but a block of that colour can park there out of the way.',
   crack: 'Cracked floor holds a block that stops on it, but once that block moves off (or leaves the box from there) the floor gives way and leaves a hole for good. Sliding straight across without stopping is safe.',
   paint: 'A block that stops on a paint pot takes the pot’s colour and keeps it until it’s repainted. Sliding over a pot without stopping does nothing. Use pots to send a block out through a gate of another colour. Stopping on a pot ends your move.',
+  flow: 'Arrow tiles only let a block onto them in the direction they point. Once it’s there it can leave any way it likes. Check there’s a way back before you go.',
+  charge: 'A battery shows how many moves a block has left. Every move uses one, and so does leaving the box. At zero the block is stuck, so save a move to get it out. Dragging the same block again still counts as one move.',
+  posts: 'Posts swap between up and down every time a block leaves the box. Blocks can’t move onto a raised post. A post under a block stays down until the block moves off.',
   close: 'Closing gates shut for good once enough blocks have left the box, through any gate. The ticks show how many more can leave before it shuts. Get the right blocks out before the doors close.',
 };
 
@@ -123,11 +130,11 @@ const SHAPE_PALETTES: Record<string, number>[] = [
 ];
 
 /**
- * 0-based sets whose gates make exits non-monotone (shifting, plates, closing):
+ * 0-based sets whose gates make exits non-monotone (shifting, plates, closing, posts):
  * no forced-exit pruning, so their boards stay small and their late waves keep
  * the base reposition minimum.
  */
-const SMALL = [5, 7, 8];
+const SMALL = [5, 7, 8, 14];
 
 /** Base targets by position within a wave (0..4); `set` is 0-based. */
 function targets(pos: number, set: number, keyAt: Targets['keyAt'], wave = 0): Targets {
@@ -211,6 +218,9 @@ const SIZES: [number, number][][] = [
   [[5, 7], [6, 6], [6, 7], [6, 8], [7, 7]], // tints: static, search stays fast
   [[5, 7], [6, 6], [6, 7], [6, 8], [7, 7]], // cracks: forced exits stay sound
   [[5, 7], [6, 6], [6, 7], [6, 8]], // paint: forced exits stay sound, but paint multiplies the states
+  [[5, 7], [6, 6], [6, 7], [6, 8], [7, 7]], // flow: static, forced exits stay sound
+  [[5, 7], [6, 6], [6, 7], [6, 8]], // charge: forced exits stay sound, but moves used multiply the states
+  [[5, 6], [5, 7], [6, 6], [6, 7]], // posts: no forced exits, like shifting
 ];
 
 /** The obstacle each set introduces, as a spec fragment. */
@@ -245,6 +255,12 @@ function ownObstacle(set: number, wave: number, rng: () => number): Partial<Spec
     case 12:
       // pots of gate colours; the first wave always has a block no gate takes until it is repainted
       return { paints: [1 + (w >> 2), 3 + (w >> 1)], orphans: w === 0 ? [1, 1] : [0, 2] };
+    case 13:
+      return { flows: [2 + (w >> 1), 4 + w] };
+    case 14:
+      return { charged: [1 + (w >> 2), 3 + (w >> 1)] };
+    case 15:
+      return { posts: [2, 4 + (w >> 1)] };
   }
   return {};
 }
@@ -279,7 +295,7 @@ function newSpec(set: number, pos: number): SpecBody {
   const k = Math.min(sizes.length - 1, Math.max(0, Math.round((p / 4) * (sizes.length - 1) + (rng() - 0.5) * 2)));
   const [w, h] = sizes[k];
   const area = w * h;
-  const lo = Math.round(area / (set === 6 || set === 8 || set === 9 ? 5.2 : 4.6));
+  const lo = Math.round(area / (set === 6 || set === 8 || set === 9 || set === 15 ? 5.2 : 4.6));
   const colors = Math.min(set >= 5 ? 4 : 5, 3 + (area >= 36 ? 1 : 0) + (area >= 49 ? 1 : 0));
   return {
     w,
@@ -335,7 +351,7 @@ export const SLOTS: Slot[] = SETS.flatMap((setDef, si) => {
       spec: { index, ...body },
       targets: targets((pos - 1) % 5, si, keyAt, wave),
       climbs: 4,
-      iters: set === 6 || set === 8 || set === 9 ? 300 : heavy ? 380 : 450,
+      iters: set === 6 || set === 8 || set === 9 || set === 15 ? 300 : heavy ? 380 : 450,
     };
   });
 });

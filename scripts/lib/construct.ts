@@ -37,6 +37,12 @@ export interface Spec {
   paints?: [number, number];
   /** Blocks in a colour no gate has: they must be repainted to leave (needs paints). */
   orphans?: [number, number];
+  /** Arrow floor cells (enter only in the arrow's direction). */
+  flows?: [number, number];
+  /** Blocks with a battery (a limited number of moves). */
+  charged?: [number, number];
+  /** Posts that swap between up and down on every exit. */
+  posts?: [number, number];
   /** Extra gates beyond one per colour. */
   extraGates?: [number, number];
   maxGateLen?: number;

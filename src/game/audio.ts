@@ -155,6 +155,17 @@ export const sfx = {
     tone(1320, 0.05, { vol: 0.09, type: 'square' });
     tone(1320, 0.05, { vol: 0.09, type: 'square', delay: 0.11 });
   },
+  /** Posts swap after an exit: a clunk down and a springy pop up. */
+  posts() {
+    noise(0.07, { type: 'lowpass', freq: 800, vol: 0.18 });
+    tone(150, 0.1, { to: 95, vol: 0.2, type: 'square', attack: 0.008 });
+    tone(260, 0.14, { to: 560, vol: 0.13, type: 'triangle', delay: 0.06 });
+  },
+  /** One post springs up behind a block that was holding it down. */
+  postPop() {
+    tone(280, 0.12, { to: 640, vol: 0.15, type: 'triangle' });
+    noise(0.05, { type: 'highpass', freq: 2200, vol: 0.09 });
+  },
   undo() {
     tone(480, 0.09, { to: 300, vol: 0.14, type: 'triangle' });
   },

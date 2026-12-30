@@ -317,6 +317,67 @@ export function drawPaint(g: G, x: number, y: number, c: number, cs: number) {
 }
 
 /**
+ * A post in the floor: a square steel bollard in a socket. `lift` goes from 0
+ * (flush with the floor, blocks can cross) to 1 (standing, blocks can't).
+ * Square, so it isn't mistaken for a pressure plate or a paint pot.
+ */
+export function drawPost(g: G, x: number, y: number, lift: number, cs: number) {
+  const cx = (x + 0.5) * cs;
+  const cy = (y + 0.5) * cs;
+  // socket
+  const s = cs * 0.37;
+  g.fillStyle(mix(UI.floor, UI.wallDark, 0.3), 1);
+  g.fillRoundedRect(cx - s, cy - s, 2 * s, 2 * s, cs * 0.12);
+  g.fillStyle(UI.wallDark, 1);
+  g.fillRoundedRect(cx - s * 0.86, cy - s * 0.86, 1.72 * s, 1.72 * s, cs * 0.09);
+  const r = cs * 0.28;
+  const base = cy + cs * 0.08 * lift;
+  const top = base - cs * 0.3 * lift;
+  const rad = cs * 0.08;
+  if (lift > 0.02) {
+    // the column, with a hazard band so "up" reads at a glance
+    g.fillStyle(0x000000, 0.25 * lift);
+    g.fillRoundedRect(cx - r * 0.9, base - r * 0.75, 2.1 * r, 2 * r, rad);
+    g.fillStyle(0x7a3d10, 1);
+    g.fillRoundedRect(cx - r, top - r, 2 * r, base - top + 2 * r, rad);
+    g.fillStyle(0xff9d2e, 1);
+    g.fillRoundedRect(cx - r, top - r, 2 * r, base - top + 2 * r - cs * 0.05 * lift, rad);
+    const h = base - top;
+    g.fillStyle(0xf4f1ea, 1);
+    g.fillRect(cx - r, top + r + h * 0.34, 2 * r, h * 0.3);
+  }
+  // cap: grey when flush, amber when standing
+  g.fillStyle(mix(0x6f7590, 0xc4690f, lift), 1);
+  g.fillRoundedRect(cx - r, top - r, 2 * r, 2 * r, rad);
+  g.fillStyle(mix(0xa3a7bf, 0xffc061, lift), 1);
+  g.fillRoundedRect(cx - r * 0.84, top - r * 0.88, 1.68 * r, 1.64 * r, rad * 0.8);
+  // a recessed slot when flush, a bright cross-head when standing
+  g.fillStyle(mix(0x6f7590, 0x9a4f08, lift), 1);
+  g.fillRoundedRect(cx - r * 0.42, top - r * 0.17, r * 0.84, r * 0.26, r * 0.12);
+  if (lift > 0.5) g.fillRoundedRect(cx - r * 0.13, top - r * 0.46, r * 0.26, r * 0.84, r * 0.12);
+}
+
+/**
+ * Marker drawn ABOVE a block that stands on a post, so the post isn't
+ * forgotten. `held`: the post is meant to be up now and will spring up as
+ * soon as the block has moved off (amber, with an arrow).
+ */
+export function drawPostMark(g: G, x: number, y: number, held: boolean, cs: number) {
+  const cx = (x + 0.5) * cs;
+  const cy = (y + 0.5) * cs;
+  const r = cs * 0.3;
+  g.lineStyle(Math.max(2, cs * 0.07), 0x1d2033, 0.55);
+  g.strokeRoundedRect(cx - r, cy - r + cs * 0.015, 2 * r, 2 * r, cs * 0.09);
+  g.lineStyle(Math.max(1.5, cs * 0.045), held ? 0xffc061 : 0xd9dcef, 0.95);
+  g.strokeRoundedRect(cx - r, cy - r, 2 * r, 2 * r, cs * 0.09);
+  if (!held) return;
+  g.fillStyle(0x1d2033, 0.85);
+  g.fillCircle(cx + r, cy - r, cs * 0.13);
+  g.fillStyle(0xffc061, 1);
+  g.fillTriangle(cx + r, cy - r - cs * 0.08, cx + r + cs * 0.075, cy - r + cs * 0.05, cx + r - cs * 0.075, cy - r + cs * 0.05);
+}
+
+/**
  * Tinted floor: the cell washed in its colour, a coloured kerb on edges that
  * don't join another cell of the same tint, and the colour's glyph.
  * `same(dx, dy)` says whether a neighbour has the same tint.
@@ -932,12 +993,8 @@ export function drawSetEmblem(g: G, set: number, cs: number): number {
       g.fillStyle(COLORS[0].base, 1);
       g.fillRect(cs * 0.23, cs * 0.39, cs * 0.14, cs * 0.22);
     } else {
-      // a raised post beside a lowered one
-      g.fillEllipse(cs * 0.7, cs * 0.72, cs * 0.3, cs * 0.16);
-      g.fillRect(cs * 0.17, cs * 0.28, cs * 0.28, cs * 0.44);
-      g.fillEllipse(cs * 0.31, cs * 0.72, cs * 0.28, cs * 0.16);
-      g.fillStyle(COLORS[2].base, 1);
-      g.fillEllipse(cs * 0.31, cs * 0.28, cs * 0.28, cs * 0.16);
+      // raised posts beside lowered ones
+      for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) drawPost(g, x, y, (x + y) % 2 ? 0 : 1, cs * 0.5);
     }
     return cs;
   }

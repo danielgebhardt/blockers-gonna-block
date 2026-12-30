@@ -13,13 +13,14 @@ import {
   isFinalLayer,
   closesIn,
   keyUsed,
+  postUp,
   reachable,
   stateKey,
 } from '../../core/engine';
 import { Session, starsFor } from '../../core/session';
 import type { LevelDef, Side } from '../../core/types';
 import { sfx, unlockAudio } from '../audio';
-import { centreCell, countdownAt, drawBlock, drawBoard, drawGate, drawHole, drawPlateRing, drawSetEmblem, drawStar, fillUnion } from '../draw';
+import { centreCell, countdownAt, drawBlock, drawBoard, drawGate, drawHole, drawPlateRing, drawPost, drawPostMark, drawSetEmblem, drawStar, fillUnion } from '../draw';
 import { solveFrom } from '../hints';
 import { LEVELS, levelById, levelByIndex, nextLevel } from '../levels';
 import { COLORS, UI, hex } from '../palette';
@@ -79,6 +80,13 @@ export class PlayScene extends Phaser.Scene {
   /** Collapsed cracks (holes), redrawn whenever the state changes. */
   private holesG!: Phaser.GameObjects.Graphics;
   private shownCrumbled = 0;
+  /** Posts: standing or flush (below blocks), and markers on posts under blocks (above them). */
+  private postsG!: Phaser.GameObjects.Graphics;
+  private postMarksG!: Phaser.GameObjects.Graphics;
+  /** How far each post is raised, as drawn (0..1), where it is heading, and the tween doing it. */
+  private postLift: number[] = [];
+  private postGoal: number[] = [];
+  private postTween: Phaser.Tweens.Tween | null = null;
   /** Countdown numbers on closing gates' badges (null for other gates). */
   private closeTexts: (Phaser.GameObjects.Text | null)[] = [];
   private hintG!: Phaser.GameObjects.Graphics;
@@ -178,6 +186,10 @@ export class PlayScene extends Phaser.Scene {
     this.holesG = this.add.graphics().setPosition(this.ox, this.oy).setDepth(1);
     this.shownCrumbled = 0;
     this.drawHoles();
+    this.postsG = this.add.graphics().setPosition(this.ox, this.oy).setDepth(1);
+    this.postMarksG = this.add.graphics().setPosition(this.ox, this.oy).setDepth(12);
+    this.postTween = null;
+    this.drawPosts();
     this.gatesG = this.add.graphics().setPosition(this.ox, this.oy);
     this.closeTexts = lvl.gates.map((g) => {
       if (g.close === undefined) return null;
@@ -646,6 +658,7 @@ export class PlayScene extends Phaser.Scene {
     }
     this.drawGates(-1, true);
     this.drawHoles(true);
+    this.drawPosts(true, exited);
     this.updateHud();
     if (this.session.won) {
       this.win();
@@ -664,6 +677,7 @@ export class PlayScene extends Phaser.Scene {
     this.syncViews(true);
     this.drawGates();
     this.drawHoles();
+    this.drawPosts(true);
     this.updateHud();
   }
 
@@ -678,7 +692,64 @@ export class PlayScene extends Phaser.Scene {
     this.syncViews(true);
     this.drawGates();
     this.drawHoles();
+    this.drawPosts(true);
     this.updateHud();
+  }
+
+  /**
+   * Bring the posts in line with the state. A post under a block stays flush;
+   * if it is meant to be up it springs up once the block has moved off. With
+   * `animate` they slide (all together after an exit).
+   */
+  private drawPosts(animate = false, exited = false) {
+    const posts = this.level.posts;
+    if (!posts?.length) return;
+    const s = this.session.state;
+    const occ = fillOccupancy(this.session.c, s);
+    this.postMarksG.clear();
+    const goal = posts.map(([x, y, phase]) => {
+      const up = postUp(s, phase);
+      const under = occ[y * this.level.w + x] > 0;
+      if (under) drawPostMark(this.postMarksG, x, y, up, this.cs);
+      return up && !under ? 1 : 0;
+    });
+    const changed = goal.some((t, k) => t !== this.postGoal[k]);
+    const rising = goal.some((t, k) => t > (this.postGoal[k] ?? 0));
+    this.postGoal = goal;
+    const paint = () => {
+      this.postsG.clear();
+      // top row first: a standing post is drawn a little up into its cell
+      posts
+        .map((p, k) => [p, k] as const)
+        .sort((a, b) => a[0][1] - b[0][1])
+        .forEach(([[x, y], k]) => drawPost(this.postsG, x, y, this.postLift[k], this.cs));
+    };
+    this.postTween?.remove();
+    this.postTween = null;
+    if (!animate || !changed) {
+      this.postLift = goal.slice();
+      paint();
+      return;
+    }
+    if (exited) sfx.posts();
+    else if (rising) sfx.postPop();
+    haptic.light();
+    const from = this.postLift.slice();
+    const t = { k: 0 };
+    this.postTween = this.tweens.add({
+      targets: t,
+      k: 1,
+      duration: 200,
+      ease: 'Back.easeOut',
+      onUpdate: () => {
+        this.postLift = goal.map((to, k) => Math.max(0, Math.min(1.12, from[k] + (to - from[k]) * t.k)));
+        paint();
+      },
+      onComplete: () => {
+        this.postLift = goal.slice();
+        paint();
+      },
+    });
   }
 
   /**
@@ -789,7 +860,7 @@ export class PlayScene extends Phaser.Scene {
   }
 
   /**
-   * Dead ends only exist with shifting gates, pressure plates, closing gates,
+   * Dead ends only exist with shifting gates, pressure plates, closing gates, posts,
    * cracked floor (holes cut you off) or tinted floor (a peeled core can be
    * shut out): otherwise every reposition can be walked back, exits only free
    * space, melt ice and open padlocks, and a peel's landing spot is reachable
@@ -1106,6 +1177,7 @@ export class PlayScene extends Phaser.Scene {
           pos: Array.from(this.session.state.pos),
           layer: Array.from(this.session.state.layer),
           paint: Array.from(this.session.state.paint),
+          posts: this.postGoal.slice(),
           stars: starsFor(this.session.moves, this.level.par, this.session.usedUndo, this.session.usedHint),
           usedUndo: this.session.usedUndo,
           usedHint: this.session.usedHint,

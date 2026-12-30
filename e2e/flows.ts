@@ -4,6 +4,7 @@
  *  - a hint shows the next optimal move and costs a star
  *  - walking into a dead end (found by the solver) triggers the "stuck" warning
  *  - stopping on a paint pot repaints the block and ends the move; undo takes the paint back
+ *  - an exit swaps the posts, one under a block springs up once it has moved off; undo puts them back
  * Saves screenshots to e2e/shots/flow-*.png.
  *
  *   npx tsx e2e/flows.ts
@@ -13,7 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type CDPSession, type Page, chromium, devices } from 'playwright';
 import { build, preview } from 'vite';
-import { applyMove, compile, fromMove, initialState, legalMoves, replay, toMove } from '../src/core/engine';
+import { applyMove, compile, fillOccupancy, fromMove, initialState, legalMoves, postUp, replay, toMove, type Compiled, type State } from '../src/core/engine';
 import { solve } from '../src/core/solver';
 import type { LevelDef, Move, Side } from '../src/core/types';
 
@@ -149,9 +150,11 @@ async function main() {
       await page.screenshot({ path: join(shots, 'flow-hint.png') });
       await page.close();
     }
-    // --- stuck detection on a shifting-gate level
+    // --- stuck detection on a shifting-gate level, and on a posts level
+    for (const [set, what] of [[6, 'shifting-gate'], [15, 'posts']] as const) {
+    if (!levels.some((l) => l.set === set)) continue;
     let stuckTested = false;
-    for (const lvl of levels.filter((l) => l.set === 6)) {
+    for (const lvl of levels.filter((l) => l.set === set)) {
       const dead = findDeadEnd(lvl);
       if (!dead) continue;
       const { page, cdp } = await open(ctx, url, lvl.index);
@@ -159,7 +162,7 @@ async function main() {
       await page.waitForTimeout(1500);
       const i = await info(page);
       check(/No way out/.test(i.toast), `level ${lvl.index}: dead end after ${dead.length} moves is reported`);
-      await page.screenshot({ path: join(shots, 'flow-stuck.png') });
+      await page.screenshot({ path: join(shots, `flow-stuck-${set}.png`) });
       await tap(page, cdp, i.buttons.undo[0], i.buttons.undo[1]);
       await page.waitForTimeout(400);
       check(!(await info(page)).toast, 'undo clears the warning');
@@ -167,7 +170,8 @@ async function main() {
       stuckTested = true;
       break;
     }
-    check(stuckTested, 'found a shifting-gate level with a dead end to test');
+    check(stuckTested, `found a ${what} level with a dead end to test`);
+    }
     // --- paint pots: a repaint ends the move, undo takes it back
     const paintLvl = levels.find((l) => l.paints?.length);
     if (paintLvl) {
@@ -204,6 +208,50 @@ async function main() {
       i = await info(page);
       check(i.moves === k && i.paint[pm.b] === before, 'undo takes the paint back');
       await page.close();
+    }
+    // --- posts: exits swap them, a held one springs up behind its block, undo puts them back
+    const postLvls = levels.filter((l) => l.posts?.length);
+    if (postLvls.length) {
+      const shown = (c: Compiled, lvl: LevelDef, s: State) => {
+        const occ = fillOccupancy(c, s);
+        return lvl.posts!.map(([x, y, f]) => (postUp(s, f) && occ[y * lvl.w + x] <= 0 ? 1 : 0)).join('');
+      };
+      /** First solution step of any posts level that changes the posts, by an exit or by a plain move. */
+      const find = (exit: boolean) => {
+        for (const lvl of postLvls) {
+          const c = compile(lvl);
+          let s = initialState(c);
+          for (let k = 0; k < lvl.solution.length; k++) {
+            const t = applyMove(c, s, fromMove(c, lvl.solution[k]));
+            const before = shown(c, lvl, s);
+            const after = shown(c, lvl, t);
+            // a plain move that lets a held post spring up
+            const pops = [...after].some((v, i) => v === '1' && before[i] === '0');
+            if (exit ? t.exits > s.exits && before !== after : t.exits === s.exits && pops) return { lvl, k, before, after };
+            s = t;
+          }
+        }
+        return null;
+      };
+      for (const exit of [true, false]) {
+        const f = find(exit);
+        const what = exit ? 'an exit swaps the posts' : 'a post under a block springs up once the block has moved off';
+        check(f, `found a level where ${what}`);
+        const { lvl, k, before, after } = f!;
+        const { page, cdp } = await open(ctx, url, lvl.index);
+        for (const m of lvl.solution.slice(0, k)) await drag(page, cdp, lvl, m);
+        check((await info(page)).posts.join('') === before, `level ${lvl.index}: posts as expected before move ${k + 1}`);
+        await drag(page, cdp, lvl, lvl.solution[k]);
+        await page.waitForTimeout(400);
+        let i = await info(page);
+        check(i.posts.join('') === after, what);
+        await page.screenshot({ path: join(shots, `flow-posts-${exit ? 'exit' : 'held'}.png`) });
+        await tap(page, cdp, i.buttons.undo[0], i.buttons.undo[1]);
+        await page.waitForTimeout(400);
+        i = await info(page);
+        check(i.moves === k && i.posts.join('') === before, 'undo puts the posts back');
+        await page.close();
+      }
     }
   } catch (e) {
     ok = false;

@@ -19,7 +19,8 @@
  *     skipped. Padlocks only ever open, so they keep this safe. Disabled with
  *     shifting gates (exit order changes colours), pressure plates (a block
  *     leaving a plate can close a door) and closing gates (every exit brings
- *     them closer to shutting).
+ *     them closer to shutting) and posts (every exit swaps them; whether one is
+ *     up follows from the exit count, so posts add no state of their own).
  *     Peels are never forced: the core stays behind and may get in the way.
  *     Cracked floor keeps it safe: the cells a leaving block rests on collapse
  *     whenever it moves off them, now or later, and were unusable until then.

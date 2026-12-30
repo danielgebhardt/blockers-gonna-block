@@ -366,6 +366,10 @@ export function decorate(rng: Rng, p: Puzzle, spec: Spec, colors: number[]) {
     const n = randInt(rng, ...spec.paints);
     for (let t = 0; t < 20 && (p.paints?.length ?? 0) < n; t++) addPaint(rng, p, n - (p.paints?.length ?? 0));
   }
+  if (spec.posts) {
+    const n = randInt(rng, ...spec.posts);
+    for (let t = 0; t < 20 && (p.posts?.length ?? 0) < n; t++) addPost(rng, p);
+  }
   if (spec.orphans && p.paints?.length) {
     const n = randInt(rng, ...spec.orphans);
     for (const i of shuffle(rng, p.blocks.map((_, k) => k)).slice(0, n)) orphan(rng, p, i);
@@ -427,6 +431,25 @@ export function addCrack(rng: Rng, p: Puzzle): boolean {
     if (p.tints?.some(([a, b]) => a === x && b === y)) continue;
     if (p.plates?.some(([a, b]) => a === x && b === y)) continue;
     p.cracks = [...(p.cracks ?? []), [x, y]];
+    return true;
+  }
+  return false;
+}
+
+/** Can (x, y) take a post: floor with no other floor obstacle? A block may stand on it (holding it down). */
+export function postable(p: Puzzle, x: number, y: number): boolean {
+  if (x < 0 || y < 0 || x >= p.w || y >= p.h || p.grid[y][x] !== '.') return false;
+  const at = ([a, b]: number[]) => a === x && b === y;
+  return !(p.tints?.some(at) || p.cracks?.some(at) || p.plates?.some(at) || p.paints?.some(at) || p.posts?.some(at));
+}
+
+/** Put a post, in a random phase, on a random cell. */
+export function addPost(rng: Rng, p: Puzzle): boolean {
+  for (let t = 0; t < 30; t++) {
+    const x = randInt(rng, 0, p.w - 1);
+    const y = randInt(rng, 0, p.h - 1);
+    if (!postable(p, x, y)) continue;
+    p.posts = [...(p.posts ?? []), [x, y, rng() < 0.5 ? 0 : 1]];
     return true;
   }
   return false;
@@ -613,6 +636,16 @@ export function normalisePlatesLocks(p: Puzzle): Puzzle {
       return true;
     });
     if (!p.paints.length) delete p.paints;
+  }
+  if (p.posts) {
+    const bad = new Set([...(p.tints ?? []), ...(p.plates ?? []), ...(p.cracks ?? []), ...(p.paints ?? [])].map(([x, y]) => key(x, y)));
+    p.posts = p.posts.filter(([x, y]) => {
+      const k = key(x, y);
+      if (bad.has(k) || p.grid[y]?.[x] !== '.') return false;
+      bad.add(k);
+      return true;
+    });
+    if (!p.posts.length) delete p.posts;
   }
   return p;
 }

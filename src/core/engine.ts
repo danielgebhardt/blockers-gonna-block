@@ -27,6 +27,9 @@
  *  - A block that ends a move resting on a paint pot takes the pot's colour
  *    until it is repainted or peels (passing over one mid-drag does nothing).
  *    Being repainted ends the move, like a peel.
+ *  - Posts swap between up and down every time a block leaves the board. A
+ *    raised post blocks its cell; one under a block is held down until the
+ *    block has moved off (the drag that moves it off may still cross it).
  *  - Clear every block to win.
  */
 import type { Axis, BlockDef, GateDef, Move, Puzzle, Side } from './types';
@@ -84,12 +87,15 @@ export interface Compiled {
   crackCells: Int16Array;
   /** Per cell: paint pot colour, or -1. */
   paint: Int8Array;
+  /** Cell index of each post, split by phase: postCells[f] are up when (exits + f) is odd. */
+  postCells: [Int16Array, Int16Array];
   hasLocks: boolean;
   hasPlates: boolean;
   hasClosing: boolean;
   hasTints: boolean;
   hasCracks: boolean;
   hasPaints: boolean;
+  hasPosts: boolean;
   /**
    * Whether a solvable position can become unsolvable (non-monotone gates,
    * tinted floor after a peel, cracked floor). Enables the in-game dead-end check.
@@ -98,7 +104,7 @@ export interface Compiled {
   /**
    * Whether taking a block off the board can ever hurt (shifting gates change
    * colour; leaving a plate can close a door; a closing gate shuts after
-   * enough exits). Disables the solver's
+   * enough exits; every exit swaps the posts). Disables the solver's
    * forced-exit pruning and enables the in-game dead-end check.
    */
   nonMonotone: boolean;
@@ -286,6 +292,18 @@ export function compile(p: Puzzle): Compiled {
       if (b.paintAt[b.start] >= 0) throw new Error('block starts on paint');
     });
   }
+  const postAt = new Set<number>();
+  const postCells: [number[], number[]] = [[], []];
+  for (const [x, y, phase] of p.posts ?? []) {
+    if (!floor(x, y)) throw new Error('post off the floor');
+    if (phase !== 0 && phase !== 1) throw new Error('bad post phase');
+    const ci = y * w + x;
+    if (postAt.has(ci)) throw new Error('duplicate post');
+    if (tint[ci] >= 0 || crack[ci] >= 0 || paint[ci] >= 0) throw new Error('post on tinted, cracked or painted floor');
+    if ((p.plates ?? []).some(([px, py]) => px === x && py === y)) throw new Error('post on a plate');
+    postAt.add(ci);
+    postCells[phase].push(ci);
+  }
   blocks.forEach((b) => {
     const cells = b.cellsAt[b.start]!;
     for (let k = 0; k < cells.length; k++) {
@@ -338,16 +356,21 @@ export function compile(p: Puzzle): Compiled {
     crack,
     crackCells,
     paint,
+    postCells: [Int16Array.from(postCells[0]), Int16Array.from(postCells[1])],
     hasLocks: p.gates.some((g) => g.lock !== undefined),
     hasPlates: p.gates.some((g) => g.plate !== undefined),
     hasClosing: p.gates.some((g) => g.close !== undefined),
     hasTints: (p.tints?.length ?? 0) > 0,
     hasCracks: crackCells.length > 0,
     hasPaints: (p.paints?.length ?? 0) > 0,
-    nonMonotone: p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined || g.close !== undefined),
+    hasPosts: postAt.size > 0,
+    nonMonotone:
+      postAt.size > 0 ||
+      p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined || g.close !== undefined),
     mayDeadEnd:
       p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined || g.close !== undefined) ||
       crackCells.length > 0 ||
+      postAt.size > 0 ||
       (p.tints?.length ?? 0) > 0 ||
       (p.paints?.length ?? 0) > 0,
     layered: blocks.some((b) => b.colors.length > 1),
@@ -402,7 +425,7 @@ export const iceLeft = (c: Compiled, s: State, i: number) => Math.max(0, c.block
 
 export const canMove = (c: Compiled, s: State, i: number) => s.pos[i] >= 0 && c.blocks[i].ice <= s.exits;
 
-/** Occupancy value of a collapsed crack (a hole): blocks everything, belongs to no block. */
+/** Occupancy value of a collapsed crack or a raised post: blocks everything, belongs to no block. */
 export const HOLE = -1;
 
 /** Has cracked cell `cell` collapsed? */
@@ -426,11 +449,23 @@ export function crumbleAfter(c: Compiled, i: number, from: number, to: number, m
   return mask;
 }
 
-/** Fill c.occ with block ids (+1), and HOLE for collapsed cracks, for the given state. */
-export function fillOccupancy(c: Compiled, s: State): Int16Array {
+/** Is a post of this phase meant to be up now? (One under a block is still held down.) */
+export const postUp = (s: State, phase: number) => ((s.exits + phase) & 1) === 1;
+
+/**
+ * Fill c.occ with block ids (+1), and HOLE for collapsed cracks and raised
+ * posts, for the given state. A block's own cells win over a post, so a post
+ * under a block is held down. `postsDown` treats every post as down (for the
+ * relaxed bound).
+ */
+export function fillOccupancy(c: Compiled, s: State, postsDown = false): Int16Array {
   const occ = c.occ;
   occ.fill(0);
   if (s.crumbled) for (let k = 0; k < c.crackCells.length; k++) if ((s.crumbled >>> k) & 1) occ[c.crackCells[k]] = HOLE;
+  if (c.hasPosts && !postsDown) {
+    const up = c.postCells[postUp(s, 0) ? 0 : 1];
+    for (let k = 0; k < up.length; k++) occ[up[k]] = HOLE;
+  }
   for (let i = 0; i < c.blocks.length; i++) {
     const a = s.pos[i];
     if (a < 0) continue;
@@ -748,7 +783,7 @@ export function dragPath(c: Compiled, s: State, i: number, to: number): number[]
 /**
  * Relaxed clearability: can every block leave using exits only, if gates
  * accepted any colour of their cycle at any time, pressure plates were always
- * held, closing gates never closed, cracked cells a leaving block rested on
+ * held, closing gates never closed, posts always stayed down, cracked cells a leaving block rested on
  * stayed floor, and a block counted as gone (and opened padlocks) as soon as
  * it could leave/peel? This over-approximates what exit-only play
  * can achieve, so `false` proves at least one reposition is still needed.
@@ -757,7 +792,7 @@ export function dragPath(c: Compiled, s: State, i: number, to: number): number[]
 export function relaxedClear(c: Compiled, s: State): boolean {
   const B = c.blocks.length;
   const t: State = { pos: s.pos.slice(), layer: s.layer, exits: s.exits, crumbled: s.crumbled, paint: s.paint };
-  fillOccupancy(c, t);
+  fillOccupancy(c, t, true);
   let alive = 0;
   for (let i = 0; i < B; i++) if (t.pos[i] >= 0) alive++;
   let changed = true;

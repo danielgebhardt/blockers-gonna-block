@@ -19,6 +19,8 @@ import {
   addLock,
   addTint,
   addPaint,
+  addPost,
+  postable,
   orphan,
   orphanColors,
   orphanCount,
@@ -271,6 +273,7 @@ const ops: [Op, number][] = [
       if (spec.cracks && spec.cracks[1] > 0) choices.push('crack', 'crack');
       if (spec.paints && spec.paints[1] > 0) choices.push('paint', 'paint');
       if (spec.orphans && spec.orphans[1] > 0) choices.push('orphan');
+      if (spec.posts && spec.posts[1] > 0) choices.push('post', 'post', 'post');
       if (!choices.length) return null;
       const what = pick(rng, choices);
       if (what === 'paint') {
@@ -302,6 +305,32 @@ const ops: [Op, number][] = [
         } else if (n > spec.paints![0]) {
           pots.splice(randInt(rng, 0, n - 1), 1);
           if (!pots.length) delete p.paints;
+        } else return null;
+        return p;
+      }
+      if (what === 'post') {
+        const posts = p.posts ?? [];
+        const n = posts.length;
+        const r = rng();
+        if (n < spec.posts![1] && (n === 0 || r < 0.3)) {
+          if (!addPost(rng, p)) return null;
+        } else if (n && r < 0.7) {
+          // move a post next to its old spot or anywhere
+          const k = randInt(rng, 0, n - 1);
+          const [x0, y0, phase] = posts[k];
+          const [x, y] =
+            rng() < 0.6
+              ? pick(rng, [[x0 + 1, y0], [x0 - 1, y0], [x0, y0 + 1], [x0, y0 - 1]] as [number, number][])
+              : [randInt(rng, 0, p.w - 1), randInt(rng, 0, p.h - 1)];
+          if (!postable(p, x, y)) return null;
+          posts[k] = [x, y, phase];
+        } else if (n && r < 0.88) {
+          // swap a post's starting phase
+          const t = posts[randInt(rng, 0, n - 1)];
+          t[2] = t[2] === 0 ? 1 : 0;
+        } else if (n > spec.posts![0]) {
+          posts.splice(randInt(rng, 0, n - 1), 1);
+          if (!posts.length) delete p.posts;
         } else return null;
         return p;
       }
@@ -544,7 +573,7 @@ export function mutate(rng: Rng, p: Puzzle, spec: Spec): Puzzle {
     }
     const q = op(rng, p, spec);
     if (!q) continue;
-    if (q.tints || q.cracks || q.paints) normalisePlatesLocks(q);
+    if (q.tints || q.cracks || q.paints || q.posts) normalisePlatesLocks(q);
     if (staticOk(q) && tintsOk(q) && paintsOk(q)) return q;
   }
   return p;

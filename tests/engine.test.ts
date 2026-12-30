@@ -11,11 +11,15 @@ import {
   fillOccupancy,
   stateKey,
   HOLE,
+  dragPath,
+  exitFrom,
+  type State,
 } from '../src/core/engine';
 import { replay } from '../src/core/engine';
 import { Session } from '../src/core/session';
 import { auditPuzzle, listObstacles } from '../src/core/audit';
 import type { LevelDef } from '../src/core/types';
+import { levelHash } from '../src/core/levelhash';
 import { solve } from '../src/core/solver';
 import type { Puzzle } from '../src/core/types';
 
@@ -554,5 +558,120 @@ describe('paint pots', () => {
   it('each pot patch is an obstacle', () => {
     const q: Puzzle = { ...p, w: 6, grid: ['......'], paints: [[2, 0, 1], [3, 0, 1], [5, 0, 1]] };
     expect(listObstacles(q).filter((o) => o.kind === 'paint').map((o) => o.name)).toEqual(['paint@2,0', 'paint@5,0']);
+  });
+});
+
+describe('posts', () => {
+  // 5x1 corridor. Red mono at x=0, blue mono at x=4 by the east gate (blue); red leaves west or east.
+  const p: Puzzle = {
+    w: 5,
+    h: 1,
+    grid: ['.....'],
+    blocks: [
+      { cells: ONE, x: 0, y: 0, colors: [0] },
+      { cells: ONE, x: 4, y: 0, colors: [1] },
+    ],
+    gates: [
+      { side: 'E', start: 0, len: 1, colors: [1] },
+      { side: 'W', start: 0, len: 1, colors: [0] },
+    ],
+    posts: [[2, 0, 1]],
+  };
+  const at = (c: ReturnType<typeof compile>, s: State, i: number) => {
+    fillOccupancy(c, s);
+    return Array.from(reachable(c, s, i)).sort((a, b) => a - b);
+  };
+
+  it('a raised post blocks; every exit swaps it', () => {
+    const c = compile(p);
+    expect(c.hasPosts && c.nonMonotone && c.mayDeadEnd).toBe(true);
+    const s = initialState(c);
+    expect(at(c, s, 0)).toEqual([0, 1]);
+    const t = applyMove(c, s, { b: 1, a: 4, g: 0 });
+    expect(at(c, t, 0)).toEqual([0, 1, 2, 3, 4]);
+    // phase 0 is the other way round
+    const d = compile({ ...p, posts: [[2, 0, 0]] });
+    expect(at(d, initialState(d), 0)).toEqual([0, 1, 2, 3]);
+    expect(at(d, applyMove(d, initialState(d), { b: 1, a: 4, g: 0 }), 0)).toEqual([0, 1]);
+  });
+
+  it('a post under a block is held down until the block has moved off', () => {
+    const c = compile({ ...p, blocks: [{ ...p.blocks[0], x: 2 }, p.blocks[1]] });
+    const s = initialState(c); // red starts on a post that is meant to be up
+    expect(at(c, s, 0)).toEqual([0, 1, 2, 3]); // the drag itself may still cross it
+    const t = applyMove(c, s, { b: 0, a: 1, g: -1 });
+    expect(at(c, t, 0)).toEqual([0, 1]); // now it is up behind it
+    expect(checkMove(c, t, { b: 0, a: 2, g: -1 })).toBe('target not reachable');
+    expect(dragPath(c, t, 0, 3)).toBeNull();
+  });
+
+  it('a wide block slides within the cells it covers but not onto another raised post', () => {
+    const q: Puzzle = { ...p, blocks: [{ cells: I2H, x: 0, y: 0, colors: [0] }], posts: [[1, 0, 1], [3, 0, 1]] };
+    const c = compile(q);
+    expect(at(c, initialState(c), 0)).toEqual([0, 1]);
+  });
+
+  it('peeling does not swap posts', () => {
+    const c = compile({ ...p, blocks: [p.blocks[0], { cells: ONE, x: 4, y: 0, colors: [1, 0] }] });
+    const t = applyMove(c, initialState(c), { b: 1, a: 4, g: 0 });
+    expect(t.exits).toBe(0);
+    expect(at(c, t, 0)).toEqual([0, 1]);
+  });
+
+  it('a raised post in the way stops an exit; one under the leaving block does not', () => {
+    // a 2-wide red block leaving east sweeps x=1..; an L-shaped sweep is covered by the solver cross-check
+    const wide: Puzzle = {
+      ...p,
+      w: 2,
+      h: 2,
+      grid: ['..', '..'],
+      blocks: [{ cells: [[0, 0], [0, 1], [1, 1]], x: 0, y: 0, colors: [0] }],
+      gates: [{ side: 'E', start: 0, len: 2, colors: [0] }],
+    };
+    const blocked = compile({ ...wide, posts: [[1, 0, 1]] });
+    fillOccupancy(blocked, initialState(blocked));
+    expect(exitFrom(blocked, initialState(blocked), 0, 0)).toBe(-1);
+    expect(checkMove(blocked, initialState(blocked), { b: 0, a: 0, g: 0 })).toBe('exit path blocked');
+    const held = compile({ ...wide, posts: [[1, 1, 1]] });
+    expect(checkMove(held, initialState(held), { b: 0, a: 0, g: 0 })).toBeNull();
+  });
+
+  it('exits can hurt: letting the wrong block out first shuts the last one in', () => {
+    // blue out (post down -> up) walls red off from its only gate, east
+    const q: Puzzle = { ...p, gates: [{ side: 'E', start: 0, len: 1, colors: [1, 0] }], posts: [[2, 0, 0]] };
+    const c = compile({ ...q, gates: [{ side: 'E', start: 0, len: 1, colors: [0] }, { side: 'W', start: 0, len: 1, colors: [1] }], blocks: [{ ...p.blocks[0], x: 1 }, { ...p.blocks[1], x: 0 }] });
+    const s = initialState(c);
+    expect(solve(c).moves.length).toBe(2); // red east past the lowered post, then blue west
+    expect(solve(c, applyMove(c, s, { b: 1, a: 0, g: 1 })).solvable).toBe(false);
+  });
+
+  it('dragging home over a post that has popped up is refused, so the move stands', () => {
+    const c = { ...p, blocks: [{ ...p.blocks[0], x: 2 }, p.blocks[1]], id: 't', index: 1, set: 1, pos: 1, name: 't', par: 2, solution: [], stats: {} as never };
+    const ses = new Session(c);
+    expect(ses.play({ b: 0, a: 1, g: -1 })).toBe(true);
+    expect(ses.play({ b: 0, a: 2, g: -1 })).toBe(false);
+    expect(ses.moves).toBe(1);
+    ses.undo();
+    expect(ses.state.pos[0]).toBe(2);
+  });
+
+  it('bad layouts are rejected', () => {
+    expect(() => compile({ ...p, posts: [[2, 0, 1], [2, 0, 0]] })).toThrow('duplicate post');
+    expect(() => compile({ ...p, posts: [[5, 0, 1]] })).toThrow('post off the floor');
+    expect(() => compile({ ...p, posts: [[2, 0, 1]], cracks: [[2, 0]] })).toThrow('post on tinted, cracked or painted floor');
+  });
+
+  it('the audit removes posts by patch and also freezes them where they start', () => {
+    const obs = listObstacles({ ...p, posts: [[1, 0, 1], [2, 0, 1], [3, 0, 0]] }).filter((o) => o.kind === 'post' || o.kind === 'swap');
+    expect(obs.map((o) => o.name)).toEqual(['post@1,0', 'post@3,0', 'posts-swap']);
+    expect(obs[2].variants[0].grid).toEqual(['.##..']);
+    expect(obs[2].variants[0].posts).toBeUndefined();
+  });
+
+  it('is hashed only when present', () => {
+    const { posts: _, ...plain } = p;
+    expect(levelHash({ ...plain, posts: [] })).toBe(levelHash(plain));
+    expect(levelHash(p)).not.toBe(levelHash(plain));
+    expect(levelHash({ ...p, posts: [[2, 0, 0]] })).not.toBe(levelHash(p));
   });
 });

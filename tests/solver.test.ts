@@ -50,6 +50,15 @@ const paintSpecs: Spec[] = [
   { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 2, domino: 3, V3: 1 }, paints: [1, 2], ice: [1, 1], walls: [0, 1], orphans: [1, 2] },
 ];
 
+/** Posts, alone and with walls, layers, ice, one-way blocks, tints and padlocks. */
+const postSpecs: Spec[] = [
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 6], shapes: { mono: 1, domino: 3, V3: 1 }, posts: [2, 4] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 1, domino: 3, V3: 1 }, posts: [2, 4], layered: [1, 1] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 1, domino: 3 }, posts: [2, 3], ice: [1, 1], walls: [0, 1] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { domino: 3, V3: 1 }, posts: [2, 3], oneway: [1, 1], tints: [1, 2] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 1, domino: 3 }, posts: [2, 3], locks: [1, 1] },
+];
+
 function crossCheck(list: Spec[], perSpec: number, seed: number): number {
   const rng = mulberry32(seed);
   let checked = 0;
@@ -82,6 +91,10 @@ describe('solver is exact', () => {
 
   it('... and with paint pots (a repaint may be followed by another drag of the same block)', () => {
     expect(crossCheck(paintSpecs, 10, 4321)).toBeGreaterThan(20);
+  }, 180_000);
+
+  it('... and with posts (every exit swaps them)', () => {
+    expect(crossCheck(postSpecs, 16, 2468)).toBeGreaterThan(30);
   }, 180_000);
 });
 

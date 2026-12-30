@@ -12,6 +12,9 @@
  *  - tinted floor patch     -> plain floor (4-connected cells of one colour)
  *  - cracked floor patch    -> solid floor (4-connected cracks)
  *  - paint pot              -> plain floor (4-connected cells of one colour)
+ *  - post                   -> plain floor (4-connected posts of one phase)
+ *  - post swapping          -> every post stays as it starts (up = wall, down =
+ *                              floor), so the swap itself has to matter
  *  - layered block          -> replaced by a plain block of its core colour,
  *                              and (separately) of its shell colour
  *
@@ -26,7 +29,7 @@ import type { Puzzle } from './types';
 
 export interface Obstacle {
   name: string;
-  kind: 'wall' | 'axis' | 'ice' | 'layer' | 'shift' | 'lock' | 'plate' | 'close' | 'tint' | 'crack' | 'paint';
+  kind: 'wall' | 'axis' | 'ice' | 'layer' | 'shift' | 'lock' | 'plate' | 'close' | 'tint' | 'crack' | 'paint' | 'post' | 'swap';
   variants: Puzzle[];
 }
 
@@ -161,6 +164,22 @@ export function listObstacles(p: Puzzle): Obstacle[] {
     if (!v.paints.length) delete v.paints;
     const [x, y] = paints[grp[0]];
     obs.push({ name: `paint@${x},${y}`, kind: 'paint', variants: [v] });
+  }
+  const posts = p.posts ?? [];
+  for (const grp of patches(posts, (a, b) => a[2] === b[2])) {
+    const v = clonePuzzle(p);
+    v.posts = posts.filter((_, j) => !grp.includes(j));
+    if (!v.posts.length) delete v.posts;
+    const [x, y] = posts[grp[0]];
+    obs.push({ name: `post@${x},${y}`, kind: 'post', variants: [v] });
+  }
+  if (posts.length) {
+    const v = clonePuzzle(p);
+    delete v.posts;
+    const under = new Set(p.blocks.flatMap((b) => b.cells.map(([dx, dy]) => `${b.x + dx},${b.y + dy}`)));
+    for (const [x, y, phase] of posts)
+      if (phase === 1 && !under.has(`${x},${y}`)) v.grid[y] = v.grid[y].slice(0, x) + '#' + v.grid[y].slice(x + 1);
+    obs.push({ name: 'posts-swap', kind: 'swap', variants: [v] });
   }
   return obs;
 }

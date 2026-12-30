@@ -7,7 +7,7 @@ export function levelHash(l: Puzzle & Partial<Pick<LevelDef, 'par'>>): string {
     w: l.w,
     h: l.h,
     grid: l.grid,
-    blocks: l.blocks.map((b) => ({ cells: b.cells, x: b.x, y: b.y, colors: b.colors, axis: b.axis ?? null, ice: b.ice ?? 0 })),
+    blocks: l.blocks.map((b) => ({ cells: b.cells, x: b.x, y: b.y, colors: b.colors, axis: b.axis ?? null, ice: b.ice ?? 0, ...(b.charge !== undefined ? { charge: b.charge } : {}) })),
     gates: l.gates.map((g) => ({
       side: g.side,
       start: g.start,
@@ -22,6 +22,7 @@ export function levelHash(l: Puzzle & Partial<Pick<LevelDef, 'par'>>): string {
     ...(l.cracks?.length ? { cracks: l.cracks } : {}),
     ...(l.paints?.length ? { paints: l.paints } : {}),
     ...(l.flows?.length ? { flows: l.flows } : {}),
+    ...(l.posts?.length ? { posts: l.posts } : {}),
     par: l.par ?? null,
   };
   const s = JSON.stringify(core);

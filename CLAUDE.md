@@ -3,7 +3,7 @@
 An original Android sliding-block puzzle game.
 
 - Repo: https://github.com/danielgebhardt/blockers-gonna-block
-- Work branch: `claude/amazing-cannon-rjyfd9` (kept equal to `main` when shipped).
+- `main` is the source of truth. Work on your session's own branch, started from the latest `main`.
 - Latest APK (rebuilt by CI on every push to main): https://github.com/danielgebhardt/blockers-gonna-block/releases/download/latest/blockers-gonna-block.apk
 - Web app (GitHub Pages, deployed by CI from main; the recommended way onto iPhone/iPad, via Add to Home Screen): https://danielgebhardt.github.io/blockers-gonna-block/
 - Latest unsigned iOS build (same release, sideloaded with a free Apple ID; see README): https://github.com/danielgebhardt/blockers-gonna-block/releases/download/latest/blockers-gonna-block.ipa
@@ -18,7 +18,7 @@ Read `README.md` for the rules, layout and level pipeline.
 - App id `com.danielgebhardt.blockersgonnablock`. The debug keystore is committed (`android/keystore`). `versionCode` comes from `GITHUB_RUN_NUMBER`.
 - CI (`.github/workflows/android.yml`): every push runs the tests and the web build, then an unsigned `.ipa` build on `macos-26`. Pushes to main also build the APK, republish the `latest` pre-release, attach the `.ipa` to it, and deploy `dist/` to GitHub Pages.
 - Web app: `scripts/lib/webapp.ts` (Vite plugin) emits the manifest, icons and `sw.js` into every build. `src/main.ts` registers the service worker only in production browser builds (never native). It's network-first for page loads and cache-first for hashed assets. Saves use localStorage via the Preferences web fallback. Haptics fall back to `navigator.vibrate` (Android only). iOS Home Screen web apps report `vibrate` in navigator but leave it undefined; calling it threw mid-drag and froze block animations, so `buzz()` checks it is a function and swallows errors (tests/platform.test.ts).
-- Commit work to the branch. Fast-forward main (`git push origin claude/amazing-cannon-rjyfd9:main`) only when all tests pass; the user has authorised pushing main this way.
+- Commit work to the branch. Fast-forward main (`git push origin HEAD:main`) only when all tests pass and the touch playthrough clears every new level in exactly par; the user has authorised pushing main this way.
 - Don't open PRs unless asked.
 
 ## Game rules (pure TS in `src/core`, no Phaser)
@@ -79,7 +79,7 @@ Read `README.md` for the rules, layout and level pipeline.
 
 ## Level pipeline (per set)
 1. Generate with 4 climbs per slot on 4 worker threads. Launch long jobs detached with `nohup`.
-2. Re-run weak slots with `--climbs 10 --resume`.
+2. Re-run weak slots (any `WARN` or no candidate) with `--climbs 10 --resume`. If one still misses, change its spec in `SPEC_OVERRIDES` and delete its old candidates; don't loosen the targets. `npm test` does not check difficulty targets, so never freeze a level with a `WARN`: ask the user before shipping a near miss.
 3. Run `--select-only`, then diff the levels against HEAD. Re-run the touch playthrough for any level whose pick changed.
 4. Run `npm test`, then `e2e/play.ts` on every new level, then freeze, then commit and push main.
 
@@ -87,10 +87,11 @@ The cloud container restarts often (anywhere from 20 minutes to a few hours). Ca
 
 ## State
 - All 340 levels are generated, frozen and shipped, and 1423 tests pass.
+- Sets 13–15 (`flow` 341–370, `charge` 371–400, `posts` 401–430) are laid out (names, tips, data fields, specs, emblems) but have no rules or levels until each ships; the game hides sets without levels. Ship them in number order: a set opens from clears in the set before it. The three new obstacles aren't mixed with each other.
 - Level 150 (`shift-20`) ships as a documented near miss of its targets.
 - The generator doesn't target dead-end "traps", so the Shifting Gates, Pressure Plates and Closing Time sets test move order more than traps (Cracking Up makes real traps possible, but they aren't targeted either). Adding a trap target is a possible next improvement.
 - All automated testing has been in Chromium at Pixel 7 size. The iOS build is only compile-checked in CI; it's tested on the user's devices. The user plays on a real phone and gives feedback.
 
 ## Rules for future work
 - **Never change a frozen level.** Names and tips may change, since they aren't hashed.
-- **Append new sets after Cracking Up** in `src/core/sets.ts`, so existing numbering and saves are untouched.
+- **Append new sets after the last set** in `src/core/sets.ts`, so existing numbering and saves are untouched.

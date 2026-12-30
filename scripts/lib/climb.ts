@@ -26,9 +26,11 @@ export function obstacleCounts(p: Puzzle) {
     closing: p.gates.filter((g) => g.close !== undefined).length,
     tints: p.tints?.length ?? 0,
     cracks: p.cracks?.length ?? 0,
+    flows: p.flows?.length ?? 0,
+    charged: p.blocks.filter((b) => b.charge !== undefined).length,
+    posts: p.posts?.length ?? 0,
     paints: p.paints?.length ?? 0,
     orphans: orphanCount(p),
-    flows: p.flows?.length ?? 0,
   };
 }
 
@@ -53,9 +55,11 @@ export function specShortfall(p: Puzzle, spec: Spec): number {
   s += need(c.closing, spec.closing) * 3;
   s += need(c.tints, spec.tints) * 3;
   s += need(c.cracks, spec.cracks) * 3;
+  s += need(c.flows, spec.flows) * 3;
+  s += need(c.charged, spec.charged) * 3;
+  s += need(c.posts, spec.posts) * 3;
   s += need(c.paints, spec.paints) * 3;
   s += need(c.orphans, spec.orphans) * 3;
-  s += need(c.flows, spec.flows) * 3;
   return s;
 }
 

@@ -98,15 +98,59 @@ export interface BlockLook {
   layer: number;
   axis?: 'h' | 'v';
   ice: number;
+  /** Battery: moves left out of the moves it started with. */
+  charge?: { left: number; of: number };
   /** For crack pattern variety. */
   seed: number;
 }
 
+/**
+ * Centre of a block's battery, in cells from its anchor: on the cell next to
+ * the one with the glyph, or in the lower half of a single cell.
+ */
+export function batteryAt(cells: Cells): [number, number] {
+  const [gx, gy] = centreCell(cells);
+  const near = cells.find(([x, y]) => Math.abs(x - gx) + Math.abs(y - gy) === 1);
+  return near ? [near[0] + 0.5, near[1] + 0.5] : [gx + 0.5, gy + 0.68];
+}
+
+/**
+ * A battery lying on its side, filled to left/of: green, amber with one move
+ * left, a red outline when flat. The scene writes the number on top.
+ */
+export function drawBattery(g: G, cx: number, cy: number, cs: number, left: number, of: number) {
+  const w = cs * 0.54;
+  const h = cs * 0.32;
+  const r = cs * 0.06;
+  const x = cx - w / 2 - cs * 0.02;
+  const y = cy - h / 2;
+  const rim = left === 0 ? 0xe5484d : 0xf4f1ea;
+  g.fillStyle(rim, 1);
+  g.fillRoundedRect(x, y, w, h, r);
+  g.fillRect(x + w, cy - h * 0.2, cs * 0.045, h * 0.4);
+  const t = cs * 0.03;
+  g.fillStyle(0x1d2033, 1);
+  g.fillRoundedRect(x + t, y + t, w - 2 * t, h - 2 * t, r * 0.6);
+  if (left > 0) {
+    g.fillStyle(left === 1 ? 0xc77700 : 0x23875a, 1);
+    g.fillRoundedRect(x + 2 * t, y + 2 * t, Math.max(cs * 0.08, (w - 4 * t) * Math.min(1, left / of)), h - 4 * t, r * 0.4);
+  }
+}
+
+/** A block whose battery is flat: its colour drained toward grey. */
+const drain = (c: BlockColor): BlockColor => ({
+  ...c,
+  base: mix(c.base, 0x7b7f92, 0.55),
+  light: mix(c.light, 0x9a9eb0, 0.55),
+  dark: mix(c.dark, 0x4a4d5e, 0.55),
+});
+
 /** Draw a block in local coordinates (anchor at 0,0). */
 export function drawBlock(g: G, b: BlockLook, cs: number) {
   g.clear();
-  const outer = COLORS[b.colors[b.layer]];
-  const core = b.layer < b.colors.length - 1 ? COLORS[b.colors[b.colors.length - 1]] : null;
+  const look = (k: number) => (b.charge?.left === 0 ? drain(COLORS[b.colors[k]]) : COLORS[b.colors[k]]);
+  const outer = look(b.layer);
+  const core = b.layer < b.colors.length - 1 ? look(b.colors.length - 1) : null;
   const d = cs * 0.045;
   const r = cs * 0.2;
   // drop shadow + bevel
@@ -120,7 +164,8 @@ export function drawBlock(g: G, b: BlockLook, cs: number) {
   fillUnion(g, b.cells, cs, d + cs * 0.04, r * 0.85, 0, cs * 0.012);
   const [gx, gy] = centreCell(b.cells);
   const ccx = (gx + 0.5) * cs;
-  const ccy = (gy + 0.5) * cs;
+  // on a single cell the glyph makes room for the battery
+  const ccy = (gy + (b.charge && b.cells.length === 1 ? 0.33 : 0.5)) * cs;
   if (core) {
     // shell rim with a recessed core
     const ci = cs * 0.2;
@@ -138,6 +183,10 @@ export function drawBlock(g: G, b: BlockLook, cs: number) {
   }
   if (b.axis) drawAxis(g, b, cs, outer);
   if (b.ice > 0) drawIce(g, b, cs);
+  if (b.charge) {
+    const [bx, by] = batteryAt(b.cells);
+    drawBattery(g, bx * cs, by * cs, cs, b.charge.left, b.charge.of);
+  }
 }
 
 function drawAxis(g: G, b: BlockLook, cs: number, col: BlockColor) {
@@ -914,7 +963,12 @@ export function drawSetEmblem(g: G, set: number, cs: number): number {
     drawPaint(g, 0, 0, 1, cs);
     return cs;
   }
-  if (set >= 13 && set <= 15) {
+  if (set === 14) {
+    // a single block with one move left
+    drawBlock(g, { cells: [[0, 0]], colors: [0], layer: 0, ice: 0, seed: 14, charge: { left: 1, of: 3 } }, cs);
+    return cs;
+  }
+  if (set === 13 || set === 15) {
     g.fillStyle(0xe9e2d4, 1);
     g.fillRoundedRect(0, 0, cs, cs, cs * 0.12);
     const ink = 0x5b6b86;
@@ -923,14 +977,6 @@ export function drawSetEmblem(g: G, set: number, cs: number): number {
       // an arrow tile
       g.fillRect(cs * 0.18, cs * 0.42, cs * 0.36, cs * 0.16);
       g.fillTriangle(cs * 0.5, cs * 0.22, cs * 0.5, cs * 0.78, cs * 0.84, cs * 0.5);
-    } else if (set === 14) {
-      // a battery with one bar left
-      g.fillRoundedRect(cs * 0.14, cs * 0.3, cs * 0.64, cs * 0.4, cs * 0.07);
-      g.fillRect(cs * 0.78, cs * 0.42, cs * 0.08, cs * 0.16);
-      g.fillStyle(0xe9e2d4, 1);
-      g.fillRect(cs * 0.2, cs * 0.36, cs * 0.52, cs * 0.28);
-      g.fillStyle(COLORS[0].base, 1);
-      g.fillRect(cs * 0.23, cs * 0.39, cs * 0.14, cs * 0.22);
     } else {
       // a raised post beside a lowered one
       g.fillEllipse(cs * 0.7, cs * 0.72, cs * 0.3, cs * 0.16);

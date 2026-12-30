@@ -5,6 +5,7 @@ import {
   applyMove,
   blockColor,
   canMove,
+  chargeLeft,
   dragPath,
   exitFrom,
   fillOccupancy,
@@ -19,7 +20,7 @@ import {
 import { Session, starsFor } from '../../core/session';
 import type { LevelDef, Side } from '../../core/types';
 import { sfx, unlockAudio } from '../audio';
-import { centreCell, countdownAt, drawBlock, drawBoard, drawGate, drawHole, drawPlateRing, drawSetEmblem, drawStar, fillUnion } from '../draw';
+import { batteryAt, centreCell, countdownAt, drawBlock, drawBoard, drawGate, drawHole, drawPlateRing, drawSetEmblem, drawStar, fillUnion } from '../draw';
 import { solveFrom } from '../hints';
 import { LEVELS, levelById, levelByIndex, nextLevel } from '../levels';
 import { COLORS, UI, hex } from '../palette';
@@ -37,6 +38,9 @@ interface View {
   /** Paint shown (State.paint), to know when to redraw. */
   paint: number;
   iceShown: number;
+  /** Moves left on the battery (null for blocks without one), and the number shown. */
+  charge: Phaser.GameObjects.Text | null;
+  chargeShown: number;
   alive: boolean;
   /**
    * The block's current position / scale tween. A block has at most one of each:
@@ -197,7 +201,7 @@ export class PlayScene extends Phaser.Scene {
       const g = this.add.graphics();
       const c = this.add.container(0, 0, [g]).setDepth(10);
       g.setPosition((-b.bw * cs) / 2, (-b.bh * cs) / 2);
-      const v: View = { c, g, ice: null, anchor: -1, layer: -1, paint: -1, iceShown: -1, alive: true, pos: null, scl: null, posEnd: 0 };
+      const v: View = { c, g, ice: null, anchor: -1, layer: -1, paint: -1, iceShown: -1, charge: null, chargeShown: -1, alive: true, pos: null, scl: null, posEnd: 0 };
       this.views.push(v);
       this.placeView(i, this.session.state.pos[i]);
       this.redrawView(i);
@@ -246,13 +250,25 @@ export class PlayScene extends Phaser.Scene {
     const s = this.session.state;
     const b = this.session.c.blocks[i];
     const ice = iceLeft(this.session.c, s, i);
+    const charge = chargeLeft(this.session.c, s, i);
     // a repainted block shows the paint as its current (outer) colour
     const colors = b.colors.slice();
     if (s.paint[i] >= 0) colors[s.layer[i]] = s.paint[i];
-    drawBlock(v.g, { cells: b.def.cells, colors, layer: s.layer[i], axis: b.def.axis, ice, seed: i }, this.cs);
+    drawBlock(v.g, { cells: b.def.cells, colors, layer: s.layer[i], axis: b.def.axis, ice, seed: i, charge: b.charge < 0 ? undefined : { left: charge, of: b.charge } }, this.cs);
     v.layer = s.layer[i];
     v.paint = s.paint[i];
     v.iceShown = ice;
+    v.chargeShown = charge;
+    if (b.charge >= 0) {
+      const [bx, by] = batteryAt(b.def.cells);
+      const tx = (bx - 0.02 - b.bw / 2) * this.cs;
+      const ty = (by - b.bh / 2) * this.cs;
+      if (!v.charge) {
+        v.charge = text(this, tx, ty, '', this.cs * 0.25, 0xffffff);
+        v.c.add(v.charge);
+      }
+      v.charge.setText(String(charge)).setPosition(tx, ty).setColor(hex(charge === 0 ? 0xff8a8e : 0xffffff));
+    }
     if (ice > 0) {
       const [gx, gy] = centreCell(b.def.cells);
       const tx = (gx + 0.5) * this.cs - (b.bw * this.cs) / 2;
@@ -353,10 +369,11 @@ export class PlayScene extends Phaser.Scene {
     const cell = this.cellAt(p);
     if (!cell) return;
     const c = this.session.c;
-    const s = this.session.state;
-    const occ = fillOccupancy(c, s);
+    const occ = fillOccupancy(c, this.session.state);
     const i = occ[cell[1] * this.level.w + cell[0]] - 1;
     if (i < 0) return;
+    // (a block put down with its last charge can still be carried on)
+    const s = this.session.stateFor(i);
     if (!canMove(c, s, i)) {
       this.frozenFeedback(i);
       return;
@@ -486,7 +503,21 @@ export class PlayScene extends Phaser.Scene {
     this.session.play({ b: d.i, a: d.cur, g: -1 });
     sfx.drop();
     if (this.session.state.paint[d.i] !== before.paint[d.i]) this.repainted(d.i);
+    this.syncCharge(d.i, before);
     this.afterMove();
+  }
+
+  /** Block i's battery after a move from state `before`: redraw it, and sound a warning when it runs low. */
+  private syncCharge(i: number, before: State) {
+    const c = this.session.c;
+    const left = chargeLeft(c, this.session.state, i);
+    if (left === Infinity || left === this.views[i].chargeShown) return;
+    this.redrawView(i);
+    if (left >= chargeLeft(c, before, i)) return; // the move was cancelled: the charge came back
+    if (left === 0) {
+      sfx.flat();
+      haptic.warn();
+    } else if (left === 1) sfx.lowBattery();
   }
 
   /** Block i just stopped on a paint pot and changed colour: splash, then show the new coat. */
@@ -541,6 +572,10 @@ export class PlayScene extends Phaser.Scene {
     this.tweens.add({ targets: v.c, x: x + this.cs * 0.05, duration: 40, yoyo: true, repeat: 3 });
     sfx.frozen();
     haptic.warn();
+    if (chargeLeft(this.session.c, this.session.state, i) === 0) {
+      this.showToast('Flat battery: this block is stuck. Undo to get it out.', 0);
+      return;
+    }
     const n = iceLeft(this.session.c, this.session.state, i);
     this.showToast(`Frozen — ${n} more block${n === 1 ? '' : 's'} must leave first`, 1600);
   }
@@ -604,6 +639,7 @@ export class PlayScene extends Phaser.Scene {
       this.tweens.killTweensOf(v.c);
       v.c.setPosition(x, y).setDepth(10);
       v.anchor = a;
+      this.syncCharge(i, s0);
       this.redrawView(i);
       // a core uncovered on a paint pot takes its colour at once
       if (this.session.state.paint[i] >= 0) sfx.paint();
@@ -743,7 +779,7 @@ export class PlayScene extends Phaser.Scene {
         return;
       }
       const [x, y] = this.anchorCentre(i, a);
-      const needRedraw = v.layer !== s.layer[i] || v.paint !== s.paint[i] || v.iceShown !== iceLeft(this.session.c, s, i);
+      const needRedraw = v.layer !== s.layer[i] || v.paint !== s.paint[i] || v.iceShown !== iceLeft(this.session.c, s, i) || v.chargeShown !== chargeLeft(this.session.c, s, i);
       if (needRedraw) this.redrawView(i);
       if (!v.alive || !v.c.visible) {
         v.c.setPosition(x, y).setVisible(true).setDepth(10);
@@ -778,19 +814,25 @@ export class PlayScene extends Phaser.Scene {
 
   private async solveCurrent(): Promise<IMove[] | null | 'unknown'> {
     const s = this.session.state;
-    const key = stateKey(this.session.c, s);
-    const cached = this.hintCache.get(key);
+    // carrying on the last drag of a battery block is free, which can save a position that is lost otherwise
+    const free = this.session.freeBlock;
+    const plain = stateKey(this.session.c, s);
+    const key = free < 0 ? plain : `${plain}|${free}`;
+    const cached = this.hintCache.get(key) ?? this.hintCache.get(plain);
     if (cached) return cached;
-    const r = await solveFrom(this.level.id, this.level, s);
+    const r = await solveFrom(this.level.id, this.level, s, free);
     if (r.solvable === null) return 'unknown';
     if (!r.solvable) return null;
-    this.cacheSolution(s, r.moves);
+    if (free >= 0 && r.moves[0]?.b === free) {
+      this.hintCache.set(key, r.moves);
+      this.cacheSolution(applyMove(this.session.c, this.session.stateFor(free), r.moves[0]), r.moves.slice(1));
+    } else this.cacheSolution(s, r.moves);
     return r.moves;
   }
 
   /**
    * Dead ends only exist with shifting gates, pressure plates, closing gates,
-   * cracked floor (holes cut you off) or tinted floor (a peeled core can be
+   * cracked floor (holes cut you off), batteries (they run out) or tinted floor (a peeled core can be
    * shut out): otherwise every reposition can be walked back, exits only free
    * space, melt ice and open padlocks, and a peel's landing spot is reachable
    * from where the block started, so a solvable level stays solvable whatever you do.
@@ -1106,6 +1148,7 @@ export class PlayScene extends Phaser.Scene {
           pos: Array.from(this.session.state.pos),
           layer: Array.from(this.session.state.layer),
           paint: Array.from(this.session.state.paint),
+          used: Array.from(this.session.state.used),
           stars: starsFor(this.session.moves, this.level.par, this.session.usedUndo, this.session.usedHint),
           usedUndo: this.session.usedUndo,
           usedHint: this.session.usedHint,

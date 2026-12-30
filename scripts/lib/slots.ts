@@ -295,7 +295,9 @@ function newSpec(set: number, pos: number): SpecBody {
   const k = Math.min(sizes.length - 1, Math.max(0, Math.round((p / 4) * (sizes.length - 1) + (rng() - 0.5) * 2)));
   const [w, h] = sizes[k];
   const area = w * h;
-  const lo = Math.round(area / (set === 6 || set === 8 || set === 9 || set === 15 ? 5.2 : 4.6));
+  // posts: 6x7 boards with 8 blocks came out too open (par 12-16, up to 41 par-first moves), so those are denser
+  const sparse = set === 6 || set === 8 || set === 9 || (set === 15 && area < 42);
+  const lo = Math.round(area / (sparse ? 5.2 : 4.6));
   const colors = Math.min(set >= 5 ? 4 : 5, 3 + (area >= 36 ? 1 : 0) + (area >= 49 ? 1 : 0));
   return {
     w,

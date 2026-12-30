@@ -184,7 +184,11 @@ export function listObstacles(p: Puzzle): Obstacle[] {
 export interface AuditEntry {
   obstacle: string;
   kind: Obstacle['kind'];
-  /** Par of each neutralised variant (null = unsolvable, undefined = gave up). */
+  /**
+   * Par of each neutralised variant (null = unsolvable, undefined = gave up).
+   * An arrow's wall variant only asks whether par still holds: a wall allows
+   * nothing the arrow didn't, so it can only be longer, and that is null too.
+   */
   pars: (number | null | undefined)[];
   matters: boolean;
 }
@@ -192,14 +196,14 @@ export interface AuditEntry {
 export function auditPuzzle(p: Puzzle, par: number, maxNodes = 400_000, stopOnFail = false): AuditEntry[] {
   const out: AuditEntry[] = [];
   for (const o of listObstacles(p)) {
-    const pars = o.variants.map((v) => {
+    const pars = o.variants.map((v, k) => {
       let c;
       try {
         c = compile(v);
       } catch {
         return null;
       }
-      const r = solve(c, undefined, { maxNodes });
+      const r = solve(c, undefined, { maxNodes, ...(o.kind === 'flow' && k === 1 ? { maxLength: par } : {}) });
       if (r.solvable === null) return undefined;
       return r.solvable ? r.moves.length : null;
     });

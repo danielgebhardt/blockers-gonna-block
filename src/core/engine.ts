@@ -503,6 +503,26 @@ export function arrowsAllow(c: Compiled, i: number, a: number, to: number): bool
 }
 
 /**
+ * Can block `me` (id + 1) of colour `col` stand on these cells: all on the
+ * floor, free (or its own), and not tinted another colour (unless it already
+ * stands there)? A plain function, not a closure in `reachable`: that is the
+ * solver's hottest path.
+ */
+function cellsFree(cells: Int16Array | null, occ: Int16Array, me: number, tint: Int8Array | null, col: number): boolean {
+  if (!cells) return false;
+  for (let k = 0; k < cells.length; k++) {
+    const o = occ[cells[k]];
+    if (o === me) continue;
+    if (o !== 0) return false;
+    if (tint) {
+      const t = tint[cells[k]];
+      if (t >= 0 && t !== col) return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Anchors block i can reach in one drag (including its current anchor, which
  * is first). Assumes c.occ is filled for the current state.
  */
@@ -514,20 +534,6 @@ export function reachable(c: Compiled, s: State, i: number): Int16Array {
   const me = i + 1;
   const tint = c.hasTints ? c.tint : null;
   const col = blockColor(c, s, i);
-  const fits = (a: number) => {
-    const cells = b.cellsAt[a];
-    if (!cells) return false;
-    for (let k = 0; k < cells.length; k++) {
-      const o = occ[cells[k]];
-      if (o !== 0 && o !== me) return false;
-      // tinted floor of another colour: only if the block already stands there
-      if (tint && o !== me) {
-        const t = tint[cells[k]];
-        if (t >= 0 && t !== col) return false;
-      }
-    }
-    return true;
-  };
   let head = 0;
   let tail = 0;
   queue[tail++] = start;
@@ -540,21 +546,21 @@ export function reachable(c: Compiled, s: State, i: number): Int16Array {
     const y = (a - x) / w;
     const step = b.stepAt[a];
     if (b.axis !== 2) {
-      if (x > 0 && step & W_BIT && seen[a - 1] !== stamp && fits(a - 1)) {
+      if (x > 0 && step & W_BIT && seen[a - 1] !== stamp && cellsFree(b.cellsAt[a - 1], occ, me, tint, col)) {
         seen[a - 1] = stamp;
         queue[tail++] = a - 1;
       }
-      if (x < maxX && step & E_BIT && seen[a + 1] !== stamp && fits(a + 1)) {
+      if (x < maxX && step & E_BIT && seen[a + 1] !== stamp && cellsFree(b.cellsAt[a + 1], occ, me, tint, col)) {
         seen[a + 1] = stamp;
         queue[tail++] = a + 1;
       }
     }
     if (b.axis !== 1) {
-      if (y > 0 && step & N_BIT && seen[a - w] !== stamp && fits(a - w)) {
+      if (y > 0 && step & N_BIT && seen[a - w] !== stamp && cellsFree(b.cellsAt[a - w], occ, me, tint, col)) {
         seen[a - w] = stamp;
         queue[tail++] = a - w;
       }
-      if (y < maxY && step & S_BIT && seen[a + w] !== stamp && fits(a + w)) {
+      if (y < maxY && step & S_BIT && seen[a + w] !== stamp && cellsFree(b.cellsAt[a + w], occ, me, tint, col)) {
         seen[a + w] = stamp;
         queue[tail++] = a + w;
       }

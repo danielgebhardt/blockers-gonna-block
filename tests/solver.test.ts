@@ -77,6 +77,9 @@ function crossCheck(list: Spec[], perSpec: number, seed: number): number {
         expect(a.moves.length).toBe(ref);
         expect(b.moves.length).toBe(ref);
         expect(isWon(replay(c, a.moves))).toBe(true);
+        // a length cap finds a solution exactly when there is one that short
+        expect(solve(c, undefined, { maxLength: ref }).moves.length).toBe(ref);
+        expect(solve(c, undefined, { maxLength: ref - 1 }).solvable).toBe(false);
         checked++;
       }
     }

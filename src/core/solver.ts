@@ -66,6 +66,8 @@ export interface SolveOptions {
   maxNodes?: number;
   /** Disable the forced-exit pruning (used by tests to cross-check). */
   noPrune?: boolean;
+  /** Only look for solutions of at most this many moves: `solvable: false` then means "none that short". */
+  maxLength?: number;
 }
 
 export interface SolveResult {
@@ -267,6 +269,7 @@ export function colorsCanLeave(c: Compiled, s: State): boolean {
 
 export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): SolveResult {
   const maxNodes = opts.maxNodes ?? 2_000_000;
+  const maxLength = opts.maxLength ?? Infinity;
   if (!colorsCanLeave(c, from ?? initialState(c))) return { solvable: false, moves: [], imoves: [], nodes: 0 };
   const prune = !opts.noPrune && !c.nonMonotone;
   const B = c.blocks.length;
@@ -396,7 +399,8 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
 
   while (true) {
     while (f < buckets.length && !(buckets[f] && buckets[f].length)) f++;
-    if (f >= buckets.length) return { solvable: false, moves: [], imoves: [], nodes };
+    // f is a lower bound on every solution still to be found
+    if (f >= buckets.length || f > maxLength) return { solvable: false, moves: [], imoves: [], nodes };
     const n = buckets[f].pop()!;
     const key = table.get(pool.hi[n], pool.lo[n]);
     if (key !== n) continue; // superseded by a cheaper path

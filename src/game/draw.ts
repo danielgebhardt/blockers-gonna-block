@@ -289,9 +289,10 @@ export function drawFlow(g: G, x: number, y: number, dir: 'N' | 'E' | 'S' | 'W',
   const x0 = x * cs;
   const y0 = y * cs;
   g.fillStyle(0x12303d, 1);
-  g.fillRoundedRect(x0 + cs * 0.03, y0 + cs * 0.03, cs * 0.94, cs * 0.94, cs * 0.1);
+  // inset enough that a block resting on it hides it cleanly
+  g.fillRoundedRect(x0 + cs * 0.07, y0 + cs * 0.07, cs * 0.86, cs * 0.86, cs * 0.12);
   g.fillStyle(0x1f5365, 1);
-  g.fillRoundedRect(x0 + cs * 0.07, y0 + cs * 0.09, cs * 0.86, cs * 0.86, cs * 0.08);
+  g.fillRoundedRect(x0 + cs * 0.1, y0 + cs * 0.12, cs * 0.8, cs * 0.78, cs * 0.1);
   const [dx, dy] = { N: [0, -1], E: [1, 0], S: [0, 1], W: [-1, 0] }[dir];
   const cx = x0 + cs / 2;
   const cy = y0 + cs * 0.51;

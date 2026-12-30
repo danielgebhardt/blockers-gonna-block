@@ -4,6 +4,8 @@
  *  - a hint shows the next optimal move and costs a star
  *  - walking into a dead end (found by the solver) triggers the "stuck" warning
  *  - stopping on a paint pot repaints the block and ends the move; undo takes the paint back
+ *  - a battery pays once per move, gets the charge back when the move is cancelled or undone,
+ *    and a flat battery is reported once another block moves
  * Saves screenshots to e2e/shots/flow-*.png.
  *
  *   npx tsx e2e/flows.ts
@@ -87,6 +89,29 @@ function findDeadEnd(lvl: LevelDef): Move[] | null {
         return [...lvl.solution.slice(0, k), toMove(c, m)];
     }
     s = applyMove(c, s, fromMove(c, lvl.solution[k]));
+  }
+  return null;
+}
+
+/**
+ * A level where a battery block can be stranded from the start: it has just
+ * enough charge to leave, so any reposition `strand` (with a second drag `on`
+ * and the way `home`) is fatal once another block makes the move `other`.
+ */
+function findStrand(list: LevelDef[]) {
+  for (const lvl of list) {
+    const c = compile(lvl);
+    const s0 = initialState(c);
+    for (const m of legalMoves(c, s0)) {
+      const b = c.blocks[m.b];
+      if (m.g >= 0 || b.charge !== b.colors.length) continue;
+      const s = applyMove(c, s0, m);
+      const on = legalMoves(c, { ...s, used: s0.used }).find((n) => n.b === m.b && n.g < 0 && n.a !== s0.pos[m.b]);
+      if (!on) continue;
+      const end = applyMove(c, { ...s, used: s0.used }, on);
+      const other = legalMoves(c, end).find((n) => n.b !== m.b && n.g < 0);
+      if (other) return { lvl, b: m.b, strand: toMove(c, m), on: toMove(c, on), home: { b: m.b, x: lvl.blocks[m.b].x, y: lvl.blocks[m.b].y }, other: toMove(c, other) };
+    }
   }
   return null;
 }
@@ -203,6 +228,43 @@ async function main() {
       await page.waitForTimeout(300);
       i = await info(page);
       check(i.moves === k && i.paint[pm.b] === before, 'undo takes the paint back');
+      await page.close();
+    }
+    // --- batteries: one charge per move, refunds, and a stranded block
+    const charged = levels.filter((l) => l.blocks.some((b) => b.charge !== undefined));
+    if (charged.length) {
+      const f = findStrand(charged);
+      check(f, 'found a battery level where a block can be stranded at once');
+      const { lvl, b, strand, on, home, other } = f!;
+      const { page, cdp } = await open(ctx, url, lvl.index);
+      await drag(page, cdp, lvl, strand);
+      let i = await info(page);
+      check(i.moves === 1 && i.used[b] === 1, `level ${lvl.index}: a move uses one charge`);
+      await page.waitForTimeout(1200);
+      check(!(await info(page)).toast, 'no warning while the last drag can still be carried on');
+      await drag(page, cdp, lvl, on);
+      i = await info(page);
+      check(i.moves === 1 && i.used[b] === 1 && i.pos[b] === on.y * lvl.w + on.x, 'carrying on with a flat battery is the same move');
+      await drag(page, cdp, lvl, home);
+      i = await info(page);
+      check(i.moves === 0 && i.used[b] === 0, 'dragging it home gives the charge back');
+      await drag(page, cdp, lvl, strand);
+      await drag(page, cdp, lvl, on);
+      await drag(page, cdp, lvl, other);
+      await page.waitForTimeout(1500);
+      i = await info(page);
+      check(i.moves === 2 && /No way out/.test(i.toast), 'moving another block strands it, and that is reported');
+      const cell = lvl.blocks[b].cells[0];
+      await tap(page, cdp, i.ox + ((i.pos[b] % lvl.w) + cell[0] + 0.5) * i.cs, i.oy + (Math.floor(i.pos[b] / lvl.w) + cell[1] + 0.5) * i.cs);
+      await page.waitForTimeout(300);
+      check(/Flat battery/.test((await info(page)).toast), 'tapping a stranded block says its battery is flat');
+      await page.screenshot({ path: join(shots, 'flow-flat.png') });
+      for (let k = 0; k < 2; k++) {
+        await tap(page, cdp, i.buttons.undo[0], i.buttons.undo[1]);
+        await page.waitForTimeout(300);
+      }
+      i = await info(page);
+      check(i.moves === 0 && i.used[b] === 0 && !i.toast, 'undo gives the charge back');
       await page.close();
     }
   } catch (e) {

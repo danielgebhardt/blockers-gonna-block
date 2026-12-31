@@ -1,7 +1,7 @@
 /** Simulated-annealing hill climb toward harder levels for one spec. */
 import { mulberry32 } from '../../src/core/rng';
 import type { Puzzle } from '../../src/core/types';
-import { type Spec, construct, orphanCount } from './construct';
+import { type Spec, batteries, construct, orphanCount } from './construct';
 import type { Slot } from './slots';
 import { type Eval, evaluate } from './evaluate';
 import { mutate, pruneGates } from './mutate';
@@ -57,6 +57,7 @@ export function specShortfall(p: Puzzle, spec: Spec): number {
   s += need(c.cracks, spec.cracks) * 3;
   s += need(c.flows, spec.flows) * 3;
   s += need(c.charged, spec.charged) * 3;
+  if (spec.charged && c.charged && !batteries(p).spare) s += 3;
   s += need(c.posts, spec.posts) * 3;
   s += need(c.paints, spec.paints) * 3;
   s += need(c.orphans, spec.orphans) * 3;

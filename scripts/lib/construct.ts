@@ -381,12 +381,24 @@ export function decorate(rng: Rng, p: Puzzle, spec: Spec, colors: number[]) {
   }
 }
 
-/** A battery that lets the block leave with 0-2 moves to spare (more hardly ever matters). */
-export const randomCharge = (rng: Rng, b: BlockDef) => b.colors.length + randInt(rng, 0, 2);
+/** A battery that lets the block leave with 1-2 moves to spare (more hardly ever matters). */
+export const randomCharge = (rng: Rng, b: BlockDef) => b.colors.length + randInt(rng, 1, 2);
+
+/**
+ * How many batteries have a move to spare, and how many only pay for leaving.
+ * The second kind is just a block that can't be moved aside: the climber
+ * drifts to it (less charge is always harder), but the obstacle is about
+ * spending moves, so a level has at most one, and at least one with a spare.
+ */
+export const batteries = (p: Puzzle) => {
+  const on = p.blocks.filter((b) => b.charge !== undefined);
+  const spare = on.filter((b) => b.charge! > b.colors.length).length;
+  return { spare, bare: on.length - spare };
+};
 
 /** Batteries can pay for every layer, and never share a block with ice (both draw a counter). */
 export const chargesOk = (p: Puzzle) =>
-  p.blocks.every((b) => b.charge === undefined || (b.charge >= b.colors.length && !b.ice));
+  p.blocks.every((b) => b.charge === undefined || (b.charge >= b.colors.length && !b.ice)) && batteries(p).bare <= 1;
 
 const key = (x: number, y: number) => `${x},${y}`;
 

@@ -68,12 +68,18 @@ const flowSpecs: Spec[] = [
   { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 6], shapes: { mono: 1, domino: 3, V3: 1 }, flows: [2, 4], ice: [1, 2], locks: [0, 1] },
 ];
 
+/** The generator keeps most batteries a move or two above the minimum; drain some, so tight ones are covered too. */
+function drainSome(p: ReturnType<typeof construct>, rng: () => number) {
+  for (const b of p.blocks) if (b.charge !== undefined && rng() < 0.5) b.charge = b.colors.length;
+  return p;
+}
+
 function crossCheck(list: Spec[], perSpec: number, seed: number): number {
   const rng = mulberry32(seed);
   let checked = 0;
   for (const spec of list) {
     for (let i = 0; i < perSpec; i++) {
-      const p = construct(rng, spec);
+      const p = spec.charged ? drainSome(construct(rng, spec), rng) : construct(rng, spec);
       const c = compile(p);
       const ref = bfsPar(c);
       if (ref === undefined) continue; // state space too big for the reference
@@ -116,7 +122,7 @@ describe('solver is exact', () => {
     let alive = 0;
     for (const spec of chargeSpecs)
       for (let i = 0; i < 25; i++) {
-        const c = compile(construct(rng, spec));
+        const c = compile(drainSome(construct(rng, spec), rng));
         const s0 = initialState(c);
         const ms = legalMoves(c, s0).filter((m) => m.g < 0 && c.blocks[m.b].charge >= 0);
         if (!ms.length) continue;

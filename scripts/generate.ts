@@ -24,6 +24,7 @@ import { familyOf } from '../src/core/shapes';
 import type { LevelDef, Puzzle } from '../src/core/types';
 import { levelHash } from '../src/core/levelhash';
 import { ascii } from './lib/ascii';
+import { batteries } from './lib/construct';
 import type { Eval } from './lib/evaluate';
 import { SLOTS, type Slot } from './lib/slots';
 
@@ -98,6 +99,8 @@ export function violations(slot: Slot, c: Candidate): string[] {
   if (need(ob.paints?.length ?? 0, slot.spec.paints)) v.push('missing paints');
   if (need(ob.flows?.length ?? 0, slot.spec.flows)) v.push('missing flows');
   if (need(ob.blocks.filter((b) => b.charge !== undefined).length, slot.spec.charged)) v.push('missing charge');
+  if (slot.spec.charged && !batteries(ob).spare) v.push('no battery with a move to spare');
+  if (batteries(ob).bare > 1) v.push('batteries without a move to spare');
   if (need(ob.posts?.length ?? 0, slot.spec.posts)) v.push('missing posts');
   const walls = ob.grid.join('').split('#').length - 1;
   const voids = ob.grid.join('').split(' ').length - 1;

@@ -53,9 +53,10 @@ Read `README.md` for the rules, layout and level pipeline.
   - `gateOpen()` checks closing (`gateShut`), padlocks and plates.
   - `State.crumbled` is a bitmask of collapsed cracks; `fillOccupancy` marks them `HOLE` (-1), so every fit check treats them as blocked. `crumbleAfter()` applies collapses; the solver Zobrist-hashes each crack bit.
   - Tints are checked in `reachable`, `dragPath` and exit sweeps against the block's current outer colour.
-  - `mayDeadEnd` (non-monotone gates, tints or cracks) turns on the in-game stuck warning. Tints and cracks keep forced-exit pruning (still sound).
+  - `mayDeadEnd` (non-monotone gates, tints, cracks, paint, arrows or batteries) turns on the in-game stuck warning. Tints and cracks keep forced-exit pruning (still sound).
   - `nonMonotone` (shifting, plate or closing gates) disables the solver's forced-exit pruning and enables the in-game dead-end check.
   - `relaxedClear()` is the heuristic.
+  - `reachable()` is the solver's hottest path: keep closures out of it (tsx wraps every named closure with `__name`, which cost 40% of solve time).
   - `State.paint` per block (-1 = own colour; normalised, never equal to the layer's own colour). `blockColor()` is the current outer colour: use it wherever a colour is checked. `paintAfter()` gives the paint after a move. `compile()` rejects a block that could cover two paint colours, a block starting on a pot, pots on tints/cracks/plates, and paint with padlocks (a block's final colour would be ambiguous).
   - Arrow floor is static: `compile()` precomputes `CBlock.stepAt` (allowed step directions per anchor) and drops exits that would sweep an arrow the wrong way. `reachable` and `dragPath` read `stepAt`; anything else that steps a block one cell must ask `arrowsAllow()` (`PlayScene.onMove` does: the neighbour may be reachable only by another route). It sets `mayDeadEnd` but not `nonMonotone`. `compile()` rejects a block starting on an arrow, and arrows on tints/cracks/pots/plates.
   - Batteries: `State.used` counts moves per battery block; `chargeLeft()` is what the badge shows. `compile()` needs a charge for every layer (1–9). They set `mayDeadEnd` but not `nonMonotone` (leaving now never costs more than leaving later).
@@ -63,7 +64,7 @@ Read `README.md` for the rules, layout and level pipeline.
   - With pots, a block's code also carries its paint (P = 11 values; without pots P = 1, so other levels hash exactly as before). "Same block twice" pruning is skipped after a repaint, and the heuristic adds one move per block whose colour no gate shows (it needs a repaint first).
   - `colorsCanLeave()` runs before every search: a block with a remaining layer colour that no gate it can reach shows (and no pot colour such a gate shows) makes the puzzle unsolvable at 0 nodes. Without it the audit called an orphan's only pot "decorative" whenever proving the no-pot variant unsolvable ran out of budget.
   - With batteries, a block's code also carries moves used (Q = largest charge + 1, 1 otherwise). A move that leaves fewer charges than layers is never made, and a position already reached no later with at least as much charge everywhere drops the worse one. `SolveOptions.free` is the block whose last drag can still be carried on at no charge.
-- `src/core/audit.ts`: every obstacle must change par when neutralised. A shell must cost more than its own peel. An arrow patch must play differently from plain floor AND from a wall, so every arrow's direction matters.
+- `src/core/audit.ts`: every obstacle must change par when neutralised. A shell must cost more than its own peel. An arrow patch must play differently from plain floor AND from a wall, so every arrow's direction matters (the wall variant only asks for a solution of par length: `SolveOptions.maxLength`).
 - `src/core/session.ts`: move merging (a repaint ends the move, like a peel), undo and stars.
   - A flat block can still be carried on until another block moves: ask `session.stateFor(b)`, not `session.state`, whether a block may move. `freeBlock` and `cancelMove()` (drag it home for a refund) keep the stuck warning and hints honest.
 - `src/core/levelhash.ts`: new gate and plate fields are hashed only when present, so old hashes stay valid.
@@ -77,7 +78,7 @@ Read `README.md` for the rules, layout and level pipeline.
   - Specs take `flows` (arrow cells, laid only on free floor: `flowsOk`). Candidate levels with arrows take about 1 to 5 minutes per climb.
   - Specs take `charged` (blocks with a battery, never on an iced block: both draw a counter). Less charge is always harder, so the climber drifts to batteries that only pay for leaving; `chargesOk` allows at most one of those per level and `violations` wants at least one with a move to spare.
   - `finish.ts` strips decorative obstacles and re-evaluates the level.
-  - `slots.ts` has `SPEC_OVERRIDES` for `shift-20`, `plates-25`, `close-08`, `close-09`, `crack-25` and `crack-30`.
+  - `slots.ts` has `SPEC_OVERRIDES` for `shift-20`, `plates-25`, `close-08`, `close-09`, `crack-25`, `crack-30` and `flow-30`.
 - `scripts/freeze.ts '<regex>'` pins level hashes in `src/levels/levels.lock.json`.
 - `scripts/repair.ts` strips decorative obstacles from existing candidates.
 - `e2e/play.ts <numbers> [--shots a,b]`: Playwright at Pixel 7 size with real CDP touch drags. It asserts that each level clears in exactly par. On a set's first level it waits for the tip to really open before closing it (scene time lags in software GL, and closing early cancels the tip unseen, which is how the 221 tip crash slipped through). Exits 1 if any level fails.
@@ -94,8 +95,8 @@ Read `README.md` for the rules, layout and level pipeline.
 The cloud container restarts often (anywhere from 20 minutes to a few hours). Candidates persist in `scripts/out/` (gitignored), so resume with `--resume`. Check progress every 15 minutes rather than waiting hours.
 
 ## State
-- All 340 levels are generated, frozen and shipped, and 1423 tests pass.
-- Sets 13–15 (`flow` 341–370, `charge` 371–400, `posts` 401–430) are laid out (names, tips, data fields, specs, emblems) but have no rules or levels until each ships; the game hides sets without levels. Ship them in number order: a set opens from clears in the set before it. The three new obstacles aren't mixed with each other.
+- All 400 levels are generated, frozen and shipped, and 1687 tests pass.
+- Set 15 (`posts` 401–430) is laid out (names, tips, data fields, specs, emblem) but has no rules or levels until it ships; the game hides sets without levels. Arrow floor, batteries and posts aren't mixed with each other.
 - Level 150 (`shift-20`) ships as a documented near miss of its targets.
 - The generator doesn't target dead-end "traps", so the Shifting Gates, Pressure Plates and Closing Time sets test move order more than traps (Cracking Up makes real traps possible, but they aren't targeted either). Adding a trap target is a possible next improvement.
 - All automated testing has been in Chromium at Pixel 7 size. The iOS build is only compile-checked in CI; it's tested on the user's devices. The user plays on a real phone and gives feedback.

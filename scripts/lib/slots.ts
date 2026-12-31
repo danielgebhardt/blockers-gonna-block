@@ -328,6 +328,8 @@ const SPEC_OVERRIDES: Record<string, SpecBody> = {
   'crack-25': { w: 6, h: 7, colors: 4, blocks: [10, 13], shapes: SHAPES_ALL, walls: [1, 3], cracks: [4, 8] },
   // same on 7x7, and its one-way block kept being stripped as decoration: denser 6x7, no voids
   'crack-30': { w: 6, h: 7, colors: 4, blocks: [10, 13], shapes: SHAPES_ALL, oneway: [1, 2], cracks: [4, 8] },
+  // same on 7x7 (7 climbs, none close: repos 3-8 < 9 in most, shell or arrows stripped as decoration): denser 6x7
+  'flow-30': { w: 6, h: 7, colors: 4, blocks: [10, 13], shapes: SHAPES_ALL, layered: [1, 2], flows: [4, 8] },
 };
 
 export const SLOTS: Slot[] = SETS.flatMap((setDef, si) => {

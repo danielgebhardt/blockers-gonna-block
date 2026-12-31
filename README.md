@@ -17,7 +17,7 @@ An original sliding-block puzzle for Android and iOS. Drag coloured blocks aroun
 - Clear every block. There is no timer. Par is the shortest possible solution, proven by an exact solver.
 - Stars: 3 for at most par + 1 moves, 2 for par + 20% (at least +2) + 2 more, otherwise 1. Using undo costs a star, and so does using a hint (each counts once per attempt). You always get at least 1 star.
 
-370 levels in thirteen sets. Each set opens once you've cleared 5 levels of the set before it; inside a set, levels open two ahead of the furthest one you've cleared. Later waves of each set mix in the obstacles from earlier sets.
+430 levels in fifteen sets. Each set opens once you've cleared 5 levels of the set before it; inside a set, levels open two ahead of the furthest one you've cleared. Later waves of each set mix in the obstacles from earlier sets.
 
 | Levels | Set | New obstacle |
 |---|---|---|

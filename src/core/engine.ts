@@ -30,6 +30,10 @@
  *  - Posts swap between up and down every time a block leaves the board. A
  *    raised post blocks its cell; one under a block is held down until the
  *    block has moved off (the drag that moves it off may still cross it).
+ *  - A block with a battery (charge n) can make n moves; leaving and peeling
+ *    each use one too. At zero it is stuck where it is.
+ *  - Arrow floor only lets a block slide onto it in the direction it points;
+ *    a block standing on it may leave it any way (so a route can have no way back).
  *  - Clear every block to win.
  */
 import type { Axis, BlockDef, GateDef, Move, Puzzle, Side } from './types';
@@ -52,12 +56,19 @@ export interface CBlock {
   /** 0 = free, 1 = horizontal only, 2 = vertical only. */
   axis: 0 | 1 | 2;
   ice: number;
+  /** Battery: moves this block can make in all, or -1 for no battery. */
+  charge: number;
   /** Per anchor: cell indices if the block fits statically, else null. */
   cellsAt: (Int16Array | null)[];
   /** Per anchor: geometrically possible exits (colour checked later). */
   exitsAt: (ExitOption[] | null)[];
   /** Per anchor: colour of the paint pot(s) the block covers there, or -1. */
   paintAt: Int8Array;
+  /**
+   * Per anchor: directions the floor's arrows let the block step in (bit k =
+   * SIDES[k]). All four without arrow floor; walls and blocks checked elsewhere.
+   */
+  stepAt: Uint8Array;
   start: number;
 }
 
@@ -89,6 +100,8 @@ export interface Compiled {
   paint: Int8Array;
   /** Cell index of each post, split by phase: postCells[f] are up when (exits + f) is odd. */
   postCells: [Int16Array, Int16Array];
+  /** Per cell: arrow direction (index into SIDES), or -1. */
+  flow: Int8Array;
   hasLocks: boolean;
   hasPlates: boolean;
   hasClosing: boolean;
@@ -96,9 +109,12 @@ export interface Compiled {
   hasCracks: boolean;
   hasPaints: boolean;
   hasPosts: boolean;
+  hasFlows: boolean;
+  /** Largest battery on the board (0 = no block has one). */
+  maxCharge: number;
   /**
    * Whether a solvable position can become unsolvable (non-monotone gates,
-   * tinted floor after a peel, cracked floor). Enables the in-game dead-end check.
+   * tinted floor after a peel, cracked floor, arrow floor, batteries). Enables the in-game dead-end check.
    */
   mayDeadEnd: boolean;
   /**
@@ -133,6 +149,8 @@ export interface State {
    * for its own colour. Never equal to the layer's own colour (normalised).
    */
   paint: Int8Array;
+  /** Moves used per block with a battery (always 0 for blocks without one). */
+  used: Uint8Array;
 }
 
 /** Internal move: anchor index, gate (-1 = plain reposition). */
@@ -141,6 +159,12 @@ export interface IMove {
   a: number;
   g: number;
 }
+
+/** Bits of CBlock.stepAt. */
+const N_BIT = 1;
+const E_BIT = 2;
+const S_BIT = 4;
+const W_BIT = 8;
 
 const axisCode = (a?: Axis): 0 | 1 | 2 => (a === 'h' ? 1 : a === 'v' ? 2 : 0);
 
@@ -155,6 +179,18 @@ export function compile(p: Puzzle): Compiled {
   }
   const floor = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && !blocked[y * w + x];
   const inRect = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h;
+
+  const flow = new Int8Array(size).fill(-1);
+  for (const [x, y, dir] of p.flows ?? []) {
+    if (!floor(x, y)) throw new Error('arrow off the floor');
+    const d = SIDES.indexOf(dir);
+    if (d < 0) throw new Error('bad arrow direction');
+    const ci = y * w + x;
+    if (flow[ci] >= 0) throw new Error('duplicate arrow');
+    for (const other of [p.tints, p.cracks, p.paints, p.plates])
+      if (other?.some(([ox, oy]) => ox === x && oy === y)) throw new Error('arrow on other special floor');
+    flow[ci] = d;
+  }
 
   const blocks: CBlock[] = p.blocks.map((def) => {
     const n = def.cells.length;
@@ -220,7 +256,9 @@ export function compile(p: Puzzle): Compiled {
               if (!inRect(cx, cy)) continue;
               if (!floor(cx, cy)) return; // a wall/void cell is in the way
               const ci = cy * w + cx;
-              if (!own.has(ci)) sweep.add(ci);
+              if (own.has(ci)) continue;
+              if (flow[ci] >= 0 && SIDES[flow[ci]] !== g.side) return; // an arrow points another way
+              sweep.add(ci);
             }
           }
           exits.push({ gate: gi, sweep: Int16Array.from(sweep) });
@@ -229,7 +267,30 @@ export function compile(p: Puzzle): Compiled {
       }
     }
     const start = def.y * w + def.x;
+    if (def.charge !== undefined) {
+      if (!Number.isInteger(def.charge) || def.charge < 1 || def.charge > 9) throw new Error('bad charge');
+      if (def.charge < def.colors.length) throw new Error('charge too low to ever leave');
+    }
     if (!cellsAt[start]) throw new Error('block does not fit at its start position');
+    const stepAt = new Uint8Array(size).fill(15);
+    if (p.flows?.length) {
+      if (cellsAt[start]!.some((ci) => flow[ci] >= 0)) throw new Error('block starts on an arrow');
+      const delta = [-w, 1, w, -1];
+      for (let a = 0; a < size; a++) {
+        const from = cellsAt[a];
+        if (!from) continue;
+        let mask = 0;
+        for (let d = 0; d < 4; d++) {
+          // cells the block slides onto in this step (not those it already covers)
+          const ok = from.every((ci) => {
+            const to = ci + delta[d];
+            return to < 0 || to >= size || flow[to] < 0 || flow[to] === d || from.includes(to);
+          });
+          if (ok) mask |= 1 << d;
+        }
+        stepAt[a] = mask;
+      }
+    }
     return {
       def,
       dx,
@@ -239,9 +300,11 @@ export function compile(p: Puzzle): Compiled {
       colors: def.colors.slice(),
       axis: ax,
       ice: def.ice ?? 0,
+      charge: def.charge ?? -1,
       cellsAt,
       exitsAt,
       paintAt: new Int8Array(size).fill(-1),
+      stepAt,
       start,
     };
   });
@@ -314,7 +377,7 @@ export function compile(p: Puzzle): Compiled {
 
   // Identical blocks are interchangeable: the solver canonicalises them.
   const sig = blocks.map((b) =>
-    JSON.stringify([b.def.cells, b.colors, b.axis, b.ice]),
+    JSON.stringify([b.def.cells, b.colors, b.axis, b.ice, b.charge]),
   );
   const group = new Int16Array(blocks.length);
   const seenSig = new Map<string, number>();
@@ -357,6 +420,7 @@ export function compile(p: Puzzle): Compiled {
     crackCells,
     paint,
     postCells: [Int16Array.from(postCells[0]), Int16Array.from(postCells[1])],
+    flow,
     hasLocks: p.gates.some((g) => g.lock !== undefined),
     hasPlates: p.gates.some((g) => g.plate !== undefined),
     hasClosing: p.gates.some((g) => g.close !== undefined),
@@ -364,15 +428,18 @@ export function compile(p: Puzzle): Compiled {
     hasCracks: crackCells.length > 0,
     hasPaints: (p.paints?.length ?? 0) > 0,
     hasPosts: postAt.size > 0,
+    maxCharge: Math.max(0, ...blocks.map((b) => b.charge)),
+    hasFlows: (p.flows?.length ?? 0) > 0,
     nonMonotone:
-      postAt.size > 0 ||
-      p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined || g.close !== undefined),
+      postAt.size > 0 || p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined || g.close !== undefined),
     mayDeadEnd:
       p.gates.some((g) => g.colors.length > 1 || g.plate !== undefined || g.close !== undefined) ||
       crackCells.length > 0 ||
       postAt.size > 0 ||
       (p.tints?.length ?? 0) > 0 ||
-      (p.paints?.length ?? 0) > 0,
+      (p.paints?.length ?? 0) > 0 ||
+      (p.flows?.length ?? 0) > 0 ||
+      blocks.some((b) => b.charge >= 0),
     layered: blocks.some((b) => b.colors.length > 1),
     group,
     hasSymmetry,
@@ -390,13 +457,14 @@ export function initialState(c: Compiled): State {
     exits: 0,
     crumbled: 0,
     paint: new Int8Array(c.blocks.length).fill(-1),
+    used: new Uint8Array(c.blocks.length),
   };
   c.blocks.forEach((b, i) => (s.pos[i] = b.start));
   return s;
 }
 
 export function cloneState(s: State): State {
-  return { pos: s.pos.slice(), layer: s.layer.slice(), exits: s.exits, crumbled: s.crumbled, paint: s.paint.slice() };
+  return { pos: s.pos.slice(), layer: s.layer.slice(), exits: s.exits, crumbled: s.crumbled, paint: s.paint.slice(), used: s.used.slice() };
 }
 
 export const isWon = (s: State) => s.pos.every((p) => p < 0);
@@ -423,7 +491,12 @@ export const gateColor = (c: Compiled, s: State, g: number) => {
 /** Remaining ice on a block (0 = free to move). */
 export const iceLeft = (c: Compiled, s: State, i: number) => Math.max(0, c.blocks[i].ice - s.exits);
 
-export const canMove = (c: Compiled, s: State, i: number) => s.pos[i] >= 0 && c.blocks[i].ice <= s.exits;
+/** Moves left in block i's battery (Infinity without one). */
+export const chargeLeft = (c: Compiled, s: State, i: number) =>
+  c.blocks[i].charge < 0 ? Infinity : Math.max(0, c.blocks[i].charge - s.used[i]);
+
+export const canMove = (c: Compiled, s: State, i: number) =>
+  s.pos[i] >= 0 && c.blocks[i].ice <= s.exits && (c.blocks[i].charge < 0 || s.used[i] < c.blocks[i].charge);
 
 /** Occupancy value of a collapsed crack or a raised post: blocks everything, belongs to no block. */
 export const HOLE = -1;
@@ -476,6 +549,15 @@ export function fillOccupancy(c: Compiled, s: State, postsDown = false): Int16Ar
 }
 
 /**
+ * Do the floor's arrows let block i step from anchor `a` to the neighbouring
+ * anchor `to`? (Whether the cells are free is `reachable`'s business.)
+ */
+export function arrowsAllow(c: Compiled, i: number, a: number, to: number): boolean {
+  const d = to === a - c.w ? N_BIT : to === a + 1 ? E_BIT : to === a + c.w ? S_BIT : W_BIT;
+  return (c.blocks[i].stepAt[a] & d) !== 0;
+}
+
+/**
  * Can block `me` (id + 1) of colour `col` stand on these cells: all on the
  * floor, free (or its own), and not tinted another colour (unless it already
  * stands there)? A plain function, not a closure in `reachable`: that is the
@@ -517,22 +599,23 @@ export function reachable(c: Compiled, s: State, i: number): Int16Array {
     const a = queue[head++];
     const x = a % w;
     const y = (a - x) / w;
+    const step = b.stepAt[a];
     if (b.axis !== 2) {
-      if (x > 0 && seen[a - 1] !== stamp && cellsFree(b.cellsAt[a - 1], occ, me, tint, col)) {
+      if (x > 0 && step & W_BIT && seen[a - 1] !== stamp && cellsFree(b.cellsAt[a - 1], occ, me, tint, col)) {
         seen[a - 1] = stamp;
         queue[tail++] = a - 1;
       }
-      if (x < maxX && seen[a + 1] !== stamp && cellsFree(b.cellsAt[a + 1], occ, me, tint, col)) {
+      if (x < maxX && step & E_BIT && seen[a + 1] !== stamp && cellsFree(b.cellsAt[a + 1], occ, me, tint, col)) {
         seen[a + 1] = stamp;
         queue[tail++] = a + 1;
       }
     }
     if (b.axis !== 1) {
-      if (y > 0 && seen[a - w] !== stamp && cellsFree(b.cellsAt[a - w], occ, me, tint, col)) {
+      if (y > 0 && step & N_BIT && seen[a - w] !== stamp && cellsFree(b.cellsAt[a - w], occ, me, tint, col)) {
         seen[a - w] = stamp;
         queue[tail++] = a - w;
       }
-      if (y < maxY && seen[a + w] !== stamp && cellsFree(b.cellsAt[a + w], occ, me, tint, col)) {
+      if (y < maxY && step & S_BIT && seen[a + w] !== stamp && cellsFree(b.cellsAt[a + w], occ, me, tint, col)) {
         seen[a + w] = stamp;
         queue[tail++] = a + w;
       }
@@ -646,6 +729,7 @@ export function exitMoves(c: Compiled, s: State, finalOnly = false): IMove[] {
 /** Apply a move known to be legal. Returns a new state. */
 export function applyMove(c: Compiled, s: State, m: IMove): State {
   const n = cloneState(s);
+  if (c.blocks[m.b].charge >= 0) n.used[m.b]++;
   if (c.hasCracks) {
     const to = m.g >= 0 && isFinalLayer(c, s, m.b) ? -1 : m.a;
     n.crumbled = crumbleAfter(c, m.b, s.pos[m.b], to, s.crumbled);
@@ -657,6 +741,7 @@ export function applyMove(c: Compiled, s: State, m: IMove): State {
     n.pos[m.b] = -1;
     n.exits++;
     n.paint[m.b] = -1;
+    n.used[m.b] = 0;
   } else {
     n.pos[m.b] = m.a;
     n.layer[m.b]++;
@@ -670,7 +755,7 @@ export function applyMove(c: Compiled, s: State, m: IMove): State {
 export function checkMove(c: Compiled, s: State, m: IMove): string | null {
   if (m.b < 0 || m.b >= c.blocks.length) return 'no such block';
   if (s.pos[m.b] < 0) return 'block already gone';
-  if (!canMove(c, s, m.b)) return 'block is frozen';
+  if (!canMove(c, s, m.b)) return chargeLeft(c, s, m.b) === 0 ? 'battery is flat' : 'block is frozen';
   fillOccupancy(c, s);
   const r = reachable(c, s, m.b);
   if (!r.includes(m.a)) return 'target not reachable';
@@ -712,7 +797,10 @@ export function stateKey(c: Compiled, s: State): string {
   const n = s.pos.length;
   const codes = new Array<number>(n);
   const P = c.hasPaints ? 11 : 1;
-  for (let i = 0; i < n; i++) codes[i] = s.pos[i] < 0 ? 0 : (s.pos[i] * 4 + s.layer[i]) * P + s.paint[i] + 2; // paint -1 when P = 1: the old codes
+  const Q = c.maxCharge + 1;
+  // paint is -1 when P = 1 and used is 0 when Q = 1: the old codes
+  for (let i = 0; i < n; i++)
+    codes[i] = s.pos[i] < 0 ? 0 : ((s.pos[i] * 4 + s.layer[i]) * P + s.paint[i] + 1) * Q + s.used[i] + 1;
   if (c.hasSymmetry) {
     // sort codes within each symmetry group, keep group order stable
     const byGroup = new Map<number, number[]>();
@@ -766,13 +854,14 @@ export function dragPath(c: Compiled, s: State, i: number, to: number): number[]
     const x = a % c.w;
     const y = Math.floor(a / c.w);
     const nb: number[] = [];
+    const step = b.stepAt[a];
     if (b.axis !== 2) {
-      if (x > 0) nb.push(a - 1);
-      if (x < c.w - b.bw) nb.push(a + 1);
+      if (x > 0 && step & W_BIT) nb.push(a - 1);
+      if (x < c.w - b.bw && step & E_BIT) nb.push(a + 1);
     }
     if (b.axis !== 1) {
-      if (y > 0) nb.push(a - c.w);
-      if (y < c.h - b.bh) nb.push(a + c.w);
+      if (y > 0 && step & N_BIT) nb.push(a - c.w);
+      if (y < c.h - b.bh && step & S_BIT) nb.push(a + c.w);
     }
     for (const n of nb) {
       if (prev.has(n) || !fits(n)) continue;
@@ -789,7 +878,7 @@ export function dragPath(c: Compiled, s: State, i: number, to: number): number[]
 /**
  * Relaxed clearability: can every block leave using exits only, if gates
  * accepted any colour of their cycle at any time, pressure plates were always
- * held, closing gates never closed, posts always stayed down, cracked cells a leaving block rested on
+ * held, closing gates never closed, batteries never ran out, posts always stayed down, cracked cells a leaving block rested on
  * stayed floor, and a block counted as gone (and opened padlocks) as soon as
  * it could leave/peel? This over-approximates what exit-only play
  * can achieve, so `false` proves at least one reposition is still needed.
@@ -797,7 +886,7 @@ export function dragPath(c: Compiled, s: State, i: number, to: number): number[]
  */
 export function relaxedClear(c: Compiled, s: State): boolean {
   const B = c.blocks.length;
-  const t: State = { pos: s.pos.slice(), layer: s.layer, exits: s.exits, crumbled: s.crumbled, paint: s.paint };
+  const t: State = { pos: s.pos.slice(), layer: s.layer, exits: s.exits, crumbled: s.crumbled, paint: s.paint, used: s.used };
   fillOccupancy(c, t, true);
   let alive = 0;
   for (let i = 0; i < B; i++) if (t.pos[i] >= 0) alive++;

@@ -5,6 +5,9 @@
  *  - walking into a dead end (found by the solver) triggers the "stuck" warning
  *  - stopping on a paint pot repaints the block and ends the move; undo takes the paint back
  *  - an exit swaps the posts, one under a block springs up once it has moved off; undo puts them back
+ *  - a battery pays once per move, gets the charge back when the move is cancelled or undone,
+ *    and a flat battery is reported once another block moves
+ *  - a block pushed against an arrow tile stays put, and sliding over one the right way is final
  * Saves screenshots to e2e/shots/flow-*.png.
  *
  *   npx tsx e2e/flows.ts
@@ -14,7 +17,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type CDPSession, type Page, chromium, devices } from 'playwright';
 import { build, preview } from 'vite';
-import { applyMove, compile, fillOccupancy, fromMove, initialState, legalMoves, postUp, replay, toMove, type Compiled, type State } from '../src/core/engine';
+import { type Compiled, type State, applyMove, arrowsAllow, compile, fillOccupancy, fromMove, initialState, legalMoves, postUp, reachable, replay, toMove } from '../src/core/engine';
 import { solve } from '../src/core/solver';
 import type { LevelDef, Move, Side } from '../src/core/types';
 
@@ -90,6 +93,67 @@ function findDeadEnd(lvl: LevelDef): Move[] | null {
     s = applyMove(c, s, fromMove(c, lvl.solution[k]));
   }
   return null;
+}
+
+/**
+ * A level where a battery block can be stranded from the start: it has just
+ * enough charge to leave, so any reposition `strand` (with a second drag `on`
+ * and the way `home`) is fatal once another block makes the move `other`.
+ */
+function findStrand(list: LevelDef[]) {
+  for (const lvl of list) {
+    const c = compile(lvl);
+    const s0 = initialState(c);
+    for (const m of legalMoves(c, s0)) {
+      const b = c.blocks[m.b];
+      if (m.g >= 0 || b.charge !== b.colors.length) continue;
+      const s = applyMove(c, s0, m);
+      const on = legalMoves(c, { ...s, used: s0.used }).find((n) => n.b === m.b && n.g < 0 && n.a !== s0.pos[m.b]);
+      if (!on) continue;
+      const end = applyMove(c, { ...s, used: s0.used }, on);
+      const other = legalMoves(c, end).find((n) => n.b !== m.b && n.g < 0);
+      if (other) return { lvl, b: m.b, strand: toMove(c, m), on: toMove(c, on), home: { b: m.b, x: lvl.blocks[m.b].x, y: lvl.blocks[m.b].y }, other: toMove(c, other) };
+    }
+  }
+  return null;
+}
+
+/** A block with free floor beside it that only an arrow keeps it off, and that anchor. */
+function againstArrow(c: ReturnType<typeof compile>, s: State): { b: number; to: number } | null {
+  const occ = fillOccupancy(c, s);
+  for (let b = 0; b < c.blocks.length; b++) {
+    const a = s.pos[b];
+    if (a < 0 || c.blocks[b].ice > s.exits) continue;
+    const { axis, bw, bh, cellsAt } = c.blocks[b];
+    const x = a % c.w;
+    const y = Math.floor(a / c.w);
+    const to: number[] = [];
+    if (axis !== 2 && x > 0) to.push(a - 1);
+    if (axis !== 2 && x < c.w - bw) to.push(a + 1);
+    if (axis !== 1 && y > 0) to.push(a - c.w);
+    if (axis !== 1 && y < c.h - bh) to.push(a + c.w);
+    for (const n of to) {
+      const free = cellsAt[n]?.every((ci) => occ[ci] === 0 || occ[ci] === b + 1);
+      if (free && !arrowsAllow(c, b, a, n) && !Array.from(c.tint).some((t) => t >= 0)) return { b, to: n };
+    }
+  }
+  return null;
+}
+
+/** Drag the finger straight from block b to anchor `to` and let go, whatever the block does. */
+async function pull(page: Page, cdp: CDPSession, lvl: LevelDef, b: number, to: number) {
+  const i = await idle(page);
+  const cell = lvl.blocks[b].cells[0];
+  const from = i.pos[b];
+  const x = i.ox + ((from % lvl.w) + cell[0] + 0.5) * i.cs;
+  const y = i.oy + (Math.floor(from / lvl.w) + cell[1] + 0.5) * i.cs;
+  const dx = ((to % lvl.w) - (from % lvl.w)) * i.cs;
+  const dy = (Math.floor(to / lvl.w) - Math.floor(from / lvl.w)) * i.cs;
+  await touch(cdp, 'touchStart', x, y);
+  for (let k = 1; k <= 8; k++) await touch(cdp, 'touchMove', x + (dx * k) / 8, y + (dy * k) / 8);
+  await touch(cdp, 'touchEnd');
+  await page.waitForTimeout(250);
+  await idle(page);
 }
 
 function check(cond: unknown, msg: string) {
@@ -252,6 +316,88 @@ async function main() {
         check(i.moves === k && i.posts.join('') === before, 'undo puts the posts back');
         await page.close();
       }
+    }
+    // --- batteries: one charge per move, refunds, and a stranded block
+    const charged = levels.filter((l) => l.blocks.some((b) => b.charge !== undefined));
+    if (charged.length) {
+      const f = findStrand(charged);
+      check(f, 'found a battery level where a block can be stranded at once');
+      const { lvl, b, strand, on, home, other } = f!;
+      const { page, cdp } = await open(ctx, url, lvl.index);
+      await drag(page, cdp, lvl, strand);
+      let i = await info(page);
+      check(i.moves === 1 && i.used[b] === 1, `level ${lvl.index}: a move uses one charge`);
+      await page.waitForTimeout(1200);
+      check(!(await info(page)).toast, 'no warning while the last drag can still be carried on');
+      await drag(page, cdp, lvl, on);
+      i = await info(page);
+      check(i.moves === 1 && i.used[b] === 1 && i.pos[b] === on.y * lvl.w + on.x, 'carrying on with a flat battery is the same move');
+      await drag(page, cdp, lvl, home);
+      i = await info(page);
+      check(i.moves === 0 && i.used[b] === 0, 'dragging it home gives the charge back');
+      await drag(page, cdp, lvl, strand);
+      await drag(page, cdp, lvl, on);
+      await drag(page, cdp, lvl, other);
+      await page.waitForTimeout(1500);
+      i = await info(page);
+      check(i.moves === 2 && /No way out/.test(i.toast), 'moving another block strands it, and that is reported');
+      const cell = lvl.blocks[b].cells[0];
+      await tap(page, cdp, i.ox + ((i.pos[b] % lvl.w) + cell[0] + 0.5) * i.cs, i.oy + (Math.floor(i.pos[b] / lvl.w) + cell[1] + 0.5) * i.cs);
+      await page.waitForTimeout(300);
+      check(/Flat battery/.test((await info(page)).toast), 'tapping a stranded block says its battery is flat');
+      await page.screenshot({ path: join(shots, 'flow-flat.png') });
+      for (let k = 0; k < 2; k++) {
+        await tap(page, cdp, i.buttons.undo[0], i.buttons.undo[1]);
+        await page.waitForTimeout(300);
+      }
+      i = await info(page);
+      check(i.moves === 0 && i.used[b] === 0 && !i.toast, 'undo gives the charge back');
+      await page.close();
+    }
+    // --- arrow floor: refuses a block coming the wrong way; one that crosses it can't slide back
+    const flowLvls = levels.filter((l) => l.flows?.length);
+    if (flowLvls.length) {
+      let refused = false;
+      let final = false;
+      for (const lvl of flowLvls) {
+        if (refused && final) break;
+        const c = compile(lvl);
+        let s = initialState(c);
+        for (let k = 0; k < lvl.solution.length && !(refused && final); k++) {
+          const push = refused ? null : againstArrow(c, s);
+          const m = lvl.solution[k];
+          const t = applyMove(c, s, fromMove(c, m));
+          // the block ends somewhere it cannot slide back from, though nothing else moved
+          fillOccupancy(c, t);
+          const oneWay = !final && m.g === undefined && !reachable(c, t, m.b).includes(s.pos[m.b]);
+          if (push || oneWay) {
+            const { page, cdp } = await open(ctx, url, lvl.index);
+            for (const q of lvl.solution.slice(0, k)) await drag(page, cdp, lvl, q);
+            if (push) {
+              await pull(page, cdp, lvl, push.b, push.to);
+              const i = await info(page);
+              check(i.moves === k && i.pos[push.b] === s.pos[push.b], `level ${lvl.index}: an arrow stops a block coming the wrong way`);
+              refused = true;
+            }
+            if (oneWay) {
+              await drag(page, cdp, lvl, m);
+              const there = (await info(page)).pos[m.b];
+              await pull(page, cdp, lvl, m.b, s.pos[m.b]);
+              const i = await info(page);
+              check(there === t.pos[m.b] && i.pos[m.b] !== s.pos[m.b], `level ${lvl.index}: a block over an arrow can't slide straight back`);
+              await tap(page, cdp, i.buttons.undo[0], i.buttons.undo[1]);
+              await page.waitForTimeout(300);
+              const u = await info(page);
+              check(u.moves === k && u.pos[m.b] === s.pos[m.b], 'undo brings it back');
+              final = true;
+            }
+            await page.screenshot({ path: join(shots, 'flow-arrow.png') });
+            await page.close();
+          }
+          s = t;
+        }
+      }
+      check(refused && final, 'found arrow levels to test both');
     }
   } catch (e) {
     ok = false;

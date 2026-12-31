@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyMove,
+  chargeLeft,
+  arrowsAllow,
   checkMove,
+  dragPath,
   compile,
   fromMove,
   initialState,
@@ -11,15 +14,14 @@ import {
   fillOccupancy,
   stateKey,
   HOLE,
-  dragPath,
   exitFrom,
   type State,
 } from '../src/core/engine';
 import { replay } from '../src/core/engine';
 import { Session } from '../src/core/session';
 import { auditPuzzle, listObstacles } from '../src/core/audit';
-import type { LevelDef } from '../src/core/types';
 import { levelHash } from '../src/core/levelhash';
+import type { LevelDef } from '../src/core/types';
 import { solve } from '../src/core/solver';
 import type { Puzzle } from '../src/core/types';
 
@@ -673,5 +675,187 @@ describe('posts', () => {
     expect(levelHash({ ...plain, posts: [] })).toBe(levelHash(plain));
     expect(levelHash(p)).not.toBe(levelHash(plain));
     expect(levelHash({ ...p, posts: [[2, 0, 0]] })).not.toBe(levelHash(p));
+  });
+});
+
+describe('batteries', () => {
+  const ONE: [number, number][] = [[0, 0]];
+  // 4x2: a red mono with a battery at (0,0), red gate east on row 0; a blue mono in the way at (3,0), blue gate west on row 1
+  const p = (charge?: number): Puzzle => ({
+    w: 4,
+    h: 2,
+    grid: ['....', '....'],
+    blocks: [
+      { cells: ONE, x: 0, y: 0, colors: [0], ...(charge ? { charge } : {}) },
+      { cells: ONE, x: 3, y: 0, colors: [1] },
+    ],
+    gates: [
+      { side: 'E', start: 0, len: 1, colors: [0] },
+      { side: 'W', start: 1, len: 1, colors: [1] },
+    ],
+  });
+
+  it('every move uses one; at zero the block is stuck', () => {
+    const c = compile(p(2));
+    let s = initialState(c);
+    expect(chargeLeft(c, s, 0)).toBe(2);
+    expect(chargeLeft(c, s, 1)).toBe(Infinity);
+    s = applyMove(c, s, fromMove(c, { b: 0, x: 1, y: 0 }));
+    s = applyMove(c, s, fromMove(c, { b: 0, x: 0, y: 0 }));
+    expect(chargeLeft(c, s, 0)).toBe(0);
+    expect(checkMove(c, s, fromMove(c, { b: 0, x: 1, y: 0 }))).toBe('battery is flat');
+    expect(legalMoves(c, s).every((m) => m.b === 1)).toBe(true);
+    expect(solve(c, s).solvable).toBe(false);
+    expect(c.mayDeadEnd).toBe(true);
+  });
+
+  it('leaving uses the last charge', () => {
+    const c = compile(p(1));
+    const r = solve(c);
+    expect(r.moves.length).toBe(2);
+    expect(r.moves[0].b).toBe(1);
+  });
+
+  it('a peel uses one, so a battery must cover every layer', () => {
+    const q = p(1);
+    q.blocks[0].colors = [1, 0];
+    expect(() => compile(q)).toThrow('charge too low');
+    q.blocks[0].charge = 2;
+    expect(solve(compile(q)).moves.length).toBe(3);
+    expect(() => compile(p(10))).toThrow('bad charge');
+  });
+
+  it('blocks that differ only in charge are not interchangeable, and the charge used is part of the state', () => {
+    const q = p(2);
+    q.blocks[1] = { cells: ONE, x: 3, y: 0, colors: [0], charge: 3 };
+    const c = compile(q);
+    expect(c.hasSymmetry).toBe(false);
+    const s = initialState(c);
+    const there = applyMove(c, s, fromMove(c, { b: 0, x: 1, y: 0 }));
+    const back = applyMove(c, there, fromMove(c, { b: 0, x: 0, y: 0 }));
+    expect(stateKey(c, back)).not.toBe(stateKey(c, s));
+  });
+
+  it('the audit takes each battery out in turn', () => {
+    expect(listObstacles(p(2)).filter((o) => o.kind === 'charge').map((o) => o.name)).toEqual(['charge#0']);
+    // it changes nothing here: decoration
+    expect(auditPuzzle(p(2), 2)[0].matters).toBe(false);
+  });
+});
+
+describe('arrow floor', () => {
+  const ONE1: [number, number][] = [[0, 0]];
+  const mono = (x: number, y: number, colors = [0]) => ({ cells: ONE1, x, y, colors });
+  /** Anchors block 0 can reach from (x, y), as "x,y" strings. */
+  const reachFrom = (p: Puzzle, x: number, y: number) => {
+    const c = compile(p);
+    const s = initialState(c);
+    s.pos[0] = y * p.w + x;
+    fillOccupancy(c, s);
+    return Array.from(reachable(c, s, 0), (a) => `${a % p.w},${Math.floor(a / p.w)}`).sort();
+  };
+  const row = (dir: 'N' | 'E' | 'S' | 'W'): Puzzle => ({
+    w: 4,
+    h: 1,
+    grid: ['....'],
+    blocks: [mono(0, 0)],
+    gates: [{ side: 'E', start: 0, len: 1, colors: [0] }],
+    flows: [[2, 0, dir]],
+  });
+
+  it('can only be entered the way it points', () => {
+    expect(reachFrom(row('E'), 0, 0)).toEqual(['0,0', '1,0', '2,0', '3,0']);
+    expect(reachFrom(row('W'), 0, 0)).toEqual(['0,0', '1,0']);
+    expect(reachFrom(row('N'), 0, 0)).toEqual(['0,0', '1,0']);
+    // no way back once past it
+    expect(reachFrom(row('E'), 3, 0)).toEqual(['3,0']);
+  });
+
+  it('a block standing on one may leave it any way', () => {
+    const p: Puzzle = { ...row('E'), w: 3, h: 3, grid: ['...', '...', '...'], flows: [[1, 1, 'E']], blocks: [mono(0, 0)] };
+    const c = compile(p);
+    for (const [x, y] of [[0, 1], [2, 1], [1, 0], [1, 2]]) expect(arrowsAllow(c, 0, 4, y * 3 + x), `to ${x},${y}`).toBe(true);
+    expect(arrowsAllow(c, 0, 3, 4)).toBe(true);
+    expect(arrowsAllow(c, 0, 5, 4)).toBe(false);
+    expect(arrowsAllow(c, 0, 1, 4)).toBe(false);
+  });
+
+  it('only the cells a block newly covers are checked', () => {
+    // a domino half over a right-pointing arrow: its tail may follow it on, and it may back off to the left
+    const p: Puzzle = { ...row('E'), w: 5, grid: ['.....'], blocks: [{ cells: [[0, 0], [1, 0]], x: 0, y: 0, colors: [0] }] };
+    expect(reachFrom(p, 1, 0)).toEqual(['0,0', '1,0', '2,0', '3,0']);
+    expect(reachFrom(p, 2, 0)).toEqual(['0,0', '1,0', '2,0', '3,0']);
+    expect(reachFrom(p, 3, 0)).toEqual(['3,0']); // clear of it: shut out
+  });
+
+  it('every newly covered arrow has to agree', () => {
+    const p: Puzzle = {
+      ...row('E'),
+      h: 2,
+      grid: ['....', '....'],
+      blocks: [{ cells: [[0, 0], [0, 1]], x: 0, y: 0, colors: [0] }],
+      gates: [{ side: 'E', start: 0, len: 2, colors: [0] }],
+      flows: [[2, 0, 'E'], [2, 1, 'S']],
+    };
+    expect(reachFrom(p, 0, 0)).toEqual(['0,0', '1,0']);
+    expect(solve(compile(p)).solvable).toBe(false);
+  });
+
+  it('counts on the way out through a gate too', () => {
+    // an L whose tail sweeps the arrow while leaving east
+    const L: [number, number][] = [[0, 0], [0, 1], [1, 1]];
+    const p: Puzzle = {
+      w: 2,
+      h: 2,
+      grid: ['..', '..'],
+      blocks: [{ cells: L, x: 0, y: 0, colors: [0] }],
+      gates: [{ side: 'E', start: 0, len: 2, colors: [0] }],
+      flows: [[1, 0, 'E']],
+    };
+    expect(solve(compile(p)).moves.length).toBe(1);
+    expect(solve(compile({ ...p, flows: [[1, 0, 'N']] })).solvable).toBe(false);
+  });
+
+  it('the drag path goes round, never against an arrow', () => {
+    const p: Puzzle = { ...row('E'), w: 3, h: 2, grid: ['...', '...'], blocks: [mono(0, 0)], flows: [[1, 0, 'W']] };
+    const c = compile(p);
+    expect(dragPath(c, initialState(c), 0, 2)).toEqual([0, 3, 4, 5, 2]);
+    const s = initialState(c);
+    s.pos[0] = 2;
+    expect(dragPath(c, s, 0, 0)).toEqual([2, 1, 0]);
+  });
+
+  it('can strand a block, so the stuck warning is on', () => {
+    // the gate is on the left; sliding right over the arrow is final
+    const p: Puzzle = { ...row('E'), gates: [{ side: 'W', start: 0, len: 1, colors: [0] }] };
+    const c = compile(p);
+    expect(c.mayDeadEnd).toBe(true);
+    expect(c.nonMonotone).toBe(false);
+    expect(solve(c).moves.length).toBe(1);
+    const over = applyMove(c, initialState(c), fromMove(c, { b: 0, x: 3, y: 0 }));
+    expect(solve(c, over).solvable).toBe(false);
+  });
+
+  it('is audited against plain floor and against a wall', () => {
+    const p: Puzzle = { ...row('E'), w: 6, grid: ['......'], flows: [[2, 0, 'E'], [3, 0, 'E'], [4, 0, 'W']] };
+    const obs = listObstacles(p);
+    expect(obs.map((o) => o.name)).toEqual(['flow@2,0', 'flow@4,0']);
+    expect(obs[0].variants[0].flows).toEqual([[4, 0, 'W']]);
+    expect(obs[0].variants[1].grid).toEqual(['..##..']);
+    // an arrow nobody needs to pass is decoration
+    const q: Puzzle = { ...row('W'), blocks: [mono(3, 0)] };
+    expect(auditPuzzle(q, 1)[0].matters).toBe(false);
+  });
+
+  it('is hashed only when present, and rejects bad layouts', () => {
+    const p = row('E');
+    const plain = { ...p, flows: undefined };
+    expect(levelHash({ ...plain, flows: [] })).toBe(levelHash(plain));
+    expect(levelHash(p)).not.toBe(levelHash(plain));
+    expect(levelHash(p)).not.toBe(levelHash(row('W')));
+    expect(() => compile({ ...p, flows: [[0, 0, 'E']] })).toThrow('block starts on an arrow');
+    expect(() => compile({ ...p, flows: [[2, 0, 'E'], [2, 0, 'W']] })).toThrow('duplicate arrow');
+    expect(() => compile({ ...p, cracks: [[2, 0]] })).toThrow('other special floor');
+    expect(() => compile({ ...p, grid: ['..#.'] })).toThrow('off the floor');
   });
 });

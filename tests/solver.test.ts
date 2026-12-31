@@ -59,6 +59,24 @@ const postSpecs: Spec[] = [
   { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 1, domino: 3 }, posts: [2, 3], locks: [1, 1] },
 ];
 
+/** Batteries, alone and with layers, one-way blocks, ice, padlocks, tints and cracks. */
+const chargeSpecs: Spec[] = [
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 6], shapes: { mono: 1, domino: 3, V3: 1 }, charged: [1, 3] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { domino: 3, V3: 1 }, charged: [2, 4], layered: [1, 2] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [5, 6], shapes: { domino: 3, V3: 1 }, charged: [1, 3], ice: [1, 1], oneway: [0, 1] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 1, domino: 3 }, charged: [1, 3], locks: [1, 1], tints: [1, 3] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 1, domino: 3 }, charged: [1, 2], cracks: [1, 3] },
+];
+
+/** Arrow floor, alone and with the obstacles it is mixed with. */
+const flowSpecs: Spec[] = [
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 6], shapes: { mono: 1, domino: 3, V3: 1 }, flows: [2, 5] },
+  { index: 0, w: 5, h: 4, colors: 3, blocks: [4, 5], shapes: { domino: 3, V3: 2, O4: 1, L4: 1 }, flows: [3, 6] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 5], shapes: { mono: 1, domino: 3, V3: 1 }, flows: [2, 4], tints: [1, 3], layered: [0, 1] },
+  { index: 0, w: 4, h: 5, colors: 3, blocks: [5, 6], shapes: { domino: 3, V3: 1 }, flows: [2, 4], walls: [1, 2], oneway: [1, 2] },
+  { index: 0, w: 4, h: 4, colors: 3, blocks: [4, 6], shapes: { mono: 1, domino: 3, V3: 1 }, flows: [2, 4], ice: [1, 2], locks: [0, 1] },
+];
+
 function crossCheck(list: Spec[], perSpec: number, seed: number): number {
   const rng = mulberry32(seed);
   let checked = 0;
@@ -77,6 +95,9 @@ function crossCheck(list: Spec[], perSpec: number, seed: number): number {
         expect(a.moves.length).toBe(ref);
         expect(b.moves.length).toBe(ref);
         expect(isWon(replay(c, a.moves))).toBe(true);
+        // a length cap finds a solution exactly when there is one that short
+        expect(solve(c, undefined, { maxLength: ref }).moves.length).toBe(ref);
+        expect(solve(c, undefined, { maxLength: ref - 1 }).solvable).toBe(false);
         checked++;
       }
     }
@@ -95,6 +116,38 @@ describe('solver is exact', () => {
 
   it('... and with posts (every exit swaps them)', () => {
     expect(crossCheck(postSpecs, 16, 2468)).toBeGreaterThan(30);
+  }, 180_000);
+
+  it('... and with batteries', () => {
+    expect(crossCheck(chargeSpecs, 20, 9876)).toBeGreaterThan(40);
+  }, 180_000);
+
+  it('... and when the last drag of a battery block can still be carried on (free)', () => {
+    // reference: carrying on = any drag of that block from the refunded state, else play on as things stand
+    const rng = mulberry32(2024);
+    let rescued = 0;
+    let alive = 0;
+    for (const spec of chargeSpecs)
+      for (let i = 0; i < 25; i++) {
+        const c = compile(construct(rng, spec));
+        const s0 = initialState(c);
+        const ms = legalMoves(c, s0).filter((m) => m.g < 0 && c.blocks[m.b].charge >= 0);
+        if (!ms.length) continue;
+        const m = ms[Math.floor(rng() * ms.length)];
+        const s = applyMove(c, s0, m);
+        const refunded = { ...s, used: s0.used };
+        const asIs = solve(c, s).solvable;
+        const ref = asIs || legalMoves(c, refunded).some((n) => n.b === m.b && solve(c, applyMove(c, refunded, n)).solvable);
+        expect(solve(c, s, { free: m.b }).solvable).toBe(ref);
+        if (ref) alive++;
+        if (ref && !asIs) rescued++;
+      }
+    expect(alive).toBeGreaterThan(20);
+    expect(rescued).toBeGreaterThan(3);
+  }, 180_000);
+
+  it('... and with arrow floor', () => {
+    expect(crossCheck(flowSpecs, 50, 2468)).toBeGreaterThan(40);
   }, 180_000);
 });
 

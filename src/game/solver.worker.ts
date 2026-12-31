@@ -12,6 +12,9 @@ export interface SolveRequest {
   layer: number[];
   crumbled: number;
   paint: number[];
+  used: number[];
+  /** SolveOptions.free (-1 = none). */
+  free: number;
   maxNodes: number;
 }
 
@@ -32,8 +35,8 @@ self.onmessage = (e: MessageEvent<SolveRequest>) => {
     cache.set(r.key, c);
   }
   const pos = Int16Array.from(r.pos);
-  const state = { pos, layer: Uint8Array.from(r.layer), exits: r.pos.filter((p) => p < 0).length, crumbled: r.crumbled, paint: Int8Array.from(r.paint) };
-  const res = solve(c, state, { maxNodes: r.maxNodes });
+  const state = { pos, layer: Uint8Array.from(r.layer), exits: r.pos.filter((p) => p < 0).length, crumbled: r.crumbled, paint: Int8Array.from(r.paint), used: Uint8Array.from(r.used) };
+  const res = solve(c, state, { maxNodes: r.maxNodes, free: r.free });
   const reply: SolveReply = { id: r.id, solvable: res.solvable, moves: res.imoves, nodes: res.nodes };
   (self as unknown as Worker).postMessage(reply);
 };

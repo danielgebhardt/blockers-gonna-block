@@ -41,6 +41,7 @@ Read `README.md` for the rules, layout and level pipeline.
 | 251–280 | Colour Coded | tinted floor (`tints` [x,y,colour]): only blocks of that outer colour may move onto it (a just-peeled core may step off) |
 | 281–310 | Cracking Up | cracked floor (`cracks` [x,y]): collapses into a hole once a block RESTING on it moves off or leaves; passing over mid-drag is safe |
 | 311–340 | Paint Pots | paint pots (`paints` [x,y,colour]): a block that ENDS a move resting on one takes that colour (its current outer layer) until repainted; a peel takes the paint with the shell, and a core uncovered on a pot is painted at once; passing over does nothing |
+| 341–370 | Go With the Flow | arrow floor (`flows` [x,y,side]): a block may only slide onto one in the direction it points, and may leave it any way; only the cells a step newly covers are checked, so a block half over one can carry on or back off |
 
 - **Stars:** 3 at most par + 1, 2 within par + 20% (minimum +2) + 2, otherwise 1. Using undo costs 1 star and using a hint costs 1 star, with a minimum of 1.
 - **Unlocking:** a set opens after 5 clears in the previous set. Within a set, levels open 2 ahead of the furthest one cleared.
@@ -55,10 +56,11 @@ Read `README.md` for the rules, layout and level pipeline.
   - `nonMonotone` (shifting, plate or closing gates) disables the solver's forced-exit pruning and enables the in-game dead-end check.
   - `relaxedClear()` is the heuristic.
   - `State.paint` per block (-1 = own colour; normalised, never equal to the layer's own colour). `blockColor()` is the current outer colour: use it wherever a colour is checked. `paintAfter()` gives the paint after a move. `compile()` rejects a block that could cover two paint colours, a block starting on a pot, pots on tints/cracks/plates, and paint with padlocks (a block's final colour would be ambiguous).
+  - Arrow floor is static: `compile()` precomputes `CBlock.stepAt` (allowed step directions per anchor) and drops exits that would sweep an arrow the wrong way. `reachable` and `dragPath` read `stepAt`; anything else that steps a block one cell must ask `arrowsAllow()` (`PlayScene.onMove` does: the neighbour may be reachable only by another route). It sets `mayDeadEnd` but not `nonMonotone`. `compile()` rejects a block starting on an arrow, and arrows on tints/cracks/pots/plates.
 - `src/core/solver.ts`: exact A* (Zobrist hashing, lazy refinement, pathmax, "same block twice" pruning). It's cross-checked against brute force in `tests/solver.test.ts`.
   - With pots, a block's code also carries its paint (P = 11 values; without pots P = 1, so other levels hash exactly as before). "Same block twice" pruning is skipped after a repaint, and the heuristic adds one move per block whose colour no gate shows (it needs a repaint first).
   - `colorsCanLeave()` runs before every search: a block with a remaining layer colour that no gate it can reach shows (and no pot colour such a gate shows) makes the puzzle unsolvable at 0 nodes. Without it the audit called an orphan's only pot "decorative" whenever proving the no-pot variant unsolvable ran out of budget.
-- `src/core/audit.ts`: every obstacle must change par when neutralised. A shell must cost more than its own peel.
+- `src/core/audit.ts`: every obstacle must change par when neutralised. A shell must cost more than its own peel. An arrow patch must play differently from plain floor AND from a wall, so every arrow's direction matters.
 - `src/core/session.ts`: move merging (a repaint ends the move, like a peel), undo and stars.
 - `src/core/levelhash.ts`: new gate and plate fields are hashed only when present, so old hashes stay valid.
 - `src/game/scenes`:
@@ -68,12 +70,13 @@ Read `README.md` for the rules, layout and level pipeline.
 - `src/game/debug.ts`: on-device diagnostics panel (DOM, not Phaser): loop, tweens, dragged block, page events, captured errors. Open with `?debug` or 5 quick taps in the top-left corner below the status bar; tap the panel to close; never persisted. It found the iOS `navigator.vibrate` bug.
 - `scripts/generate.ts` takes `--only '<id regex>' --climbs N --resume --select-only`. Helpers live in `scripts/lib/{slots,construct,mutate,climb,evaluate,finish,worker}.ts`.
   - Specs take `paints` (pot cells) and `orphans` (blocks in a colour no gate has, so they must be repainted). With pots, `hasFittingGate`/`staticOk` accept any pot colour, `pruneGates` keeps gates of pot colours, and `paintsOk` (a compile) rejects ambiguous layouts. Padlocks are never mixed into set 12.
+  - Specs take `flows` (arrow cells, laid only on free floor: `flowsOk`). Candidate levels with arrows take about 1 to 5 minutes per climb.
   - `finish.ts` strips decorative obstacles and re-evaluates the level.
   - `slots.ts` has `SPEC_OVERRIDES` for `shift-20`, `plates-25`, `close-08`, `close-09`, `crack-25` and `crack-30`.
 - `scripts/freeze.ts '<regex>'` pins level hashes in `src/levels/levels.lock.json`.
 - `scripts/repair.ts` strips decorative obstacles from existing candidates.
 - `e2e/play.ts <numbers> [--shots a,b]`: Playwright at Pixel 7 size with real CDP touch drags. It asserts that each level clears in exactly par. On a set's first level it waits for the tip to really open before closing it (scene time lags in software GL, and closing early cancels the tip unseen, which is how the 221 tip crash slipped through). Exits 1 if any level fails.
-- `e2e/flows.ts`: tests merged moves, undo, hint, the stuck warning, and that a repaint ends the move and undo takes it back.
+- `e2e/flows.ts`: tests merged moves, undo, hint, the stuck warning, that a repaint ends the move and undo takes it back, and that arrows stop a block coming the wrong way.
 - `e2e/tips.ts [--shots]`: opens each set's first level with a fresh save and checks the "New: <set>" tip opens without errors and the game loop keeps running. A new set needs an emblem in `drawSetEmblem` (`src/game/draw.ts`), shared by the tip and the set overview; `tests/emblems.test.ts` checks every set has one.
 - For Playwright, use `executablePath /opt/pw-browsers/chromium` if it exists.
 

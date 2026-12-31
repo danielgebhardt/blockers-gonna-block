@@ -144,6 +144,16 @@ export const sfx = {
     tone(392, 0.16, { to: 784, vol: 0.12, type: 'sine', delay: 0.04 });
     tone(988, 0.12, { vol: 0.07, type: 'triangle', delay: 0.12 });
   },
+  /** A battery is down to its last move: two short falling beeps. */
+  lowBattery() {
+    tone(740, 0.07, { vol: 0.09, type: 'square' });
+    tone(587, 0.09, { vol: 0.09, type: 'square', delay: 0.1 });
+  },
+  /** A battery is flat: it winds down. */
+  flat() {
+    tone(330, 0.45, { to: 70, vol: 0.2, type: 'triangle' });
+    noise(0.12, { type: 'lowpass', freq: 700, vol: 0.12, delay: 0.3 });
+  },
   /** A closing gate shuts for good: a heavy shutter coming down. */
   shut() {
     noise(0.22, { type: 'lowpass', freq: 1400, to: 300, vol: 0.28 });

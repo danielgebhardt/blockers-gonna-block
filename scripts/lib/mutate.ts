@@ -1,6 +1,6 @@
 /** Local edits used by the hill climber. Each returns a new puzzle or null. */
 import type { Rng } from '../../src/core/rng';
-import type { Axis, Puzzle } from '../../src/core/types';
+import type { Axis, Puzzle, Side } from '../../src/core/types';
 import {
   type Spec,
   clone,
@@ -21,6 +21,11 @@ import {
   addPaint,
   addPost,
   postable,
+  chargesOk,
+  randomCharge,
+  addFlow,
+  flowable,
+  flowsOk,
   orphan,
   orphanColors,
   orphanCount,
@@ -160,7 +165,7 @@ const ops: [Op, number][] = [
     (rng, p0, spec) => {
       const p = clone(p0);
       if (p.blocks.length > spec.blocks[0] && rng() < 0.5) {
-        const plain = p.blocks.map((b, i) => [b, i] as const).filter(([b]) => !b.axis && !b.ice && b.colors.length === 1);
+        const plain = p.blocks.map((b, i) => [b, i] as const).filter(([b]) => !b.axis && !b.ice && b.charge === undefined && b.colors.length === 1);
         if (!plain.length) return null;
         p.blocks.splice(pick(rng, plain)[1], 1);
         // ice counts may now exceed the blocks that can leave
@@ -274,8 +279,31 @@ const ops: [Op, number][] = [
       if (spec.paints && spec.paints[1] > 0) choices.push('paint', 'paint');
       if (spec.orphans && spec.orphans[1] > 0) choices.push('orphan');
       if (spec.posts && spec.posts[1] > 0) choices.push('post', 'post', 'post');
+      if (spec.charged && spec.charged[1] > 0) choices.push('charge', 'charge');
+      if (spec.flows && spec.flows[1] > 0) choices.push('flow', 'flow');
       if (!choices.length) return null;
       const what = pick(rng, choices);
+      if (what === 'charge') {
+        const on = p.blocks.filter((b) => b.charge !== undefined);
+        const off = p.blocks.filter((b) => b.charge === undefined && !b.ice);
+        const r = rng();
+        if (off.length && on.length < spec.charged![1] && (!on.length || r < 0.3)) {
+          const b = pick(rng, off);
+          b.charge = randomCharge(rng, b);
+        } else if (on.length && r < 0.65) {
+          // one move more or fewer
+          const b = pick(rng, on);
+          b.charge! += rng() < 0.6 ? -1 : 1;
+          if (b.charge! > b.colors.length + 3) return null;
+        } else if (on.length && off.length && r < 0.85) {
+          // hand the battery to another block
+          delete pick(rng, on).charge;
+          const b = pick(rng, off);
+          b.charge = randomCharge(rng, b);
+        } else if (on.length > spec.charged![0]) delete pick(rng, on).charge;
+        else return null;
+        return chargesOk(p) ? p : null;
+      }
       if (what === 'paint') {
         const pots = p.paints ?? [];
         const n = pots.length;
@@ -331,6 +359,37 @@ const ops: [Op, number][] = [
         } else if (n > spec.posts![0]) {
           posts.splice(randInt(rng, 0, n - 1), 1);
           if (!posts.length) delete p.posts;
+        } else return null;
+        return p;
+      }
+      if (what === 'flow') {
+        const flows = p.flows ?? [];
+        const n = flows.length;
+        const r = rng();
+        if (n < spec.flows![1] && (n === 0 || r < 0.3)) {
+          if (!addFlow(rng, p, spec.flows![1] - n)) return null;
+        } else if (n && r < 0.6) {
+          // move one arrow next to its old spot or anywhere
+          const k = randInt(rng, 0, n - 1);
+          const [x0, y0, dir] = flows[k];
+          flows.splice(k, 1);
+          const near = rng() < 0.6;
+          const [x, y] = near
+            ? pick(rng, [[x0 + 1, y0], [x0 - 1, y0], [x0, y0 + 1], [x0, y0 - 1]] as [number, number][])
+            : [randInt(rng, 0, p.w - 1), randInt(rng, 0, p.h - 1)];
+          if (!flowable(p, x, y)) return null;
+          flows.push([x, y, dir]);
+        } else if (n && r < 0.85) {
+          // turn an arrow (and, half the time, its neighbours pointing the same way)
+          const f = pick(rng, flows);
+          const old = f[2];
+          const dir = pick(rng, (['N', 'E', 'S', 'W'] as Side[]).filter((d) => d !== old));
+          const strip = rng() < 0.5;
+          for (const o of flows)
+            if (o === f || (strip && o[2] === old && Math.abs(o[0] - f[0]) + Math.abs(o[1] - f[1]) === 1)) o[2] = dir;
+        } else if (n > spec.flows![0]) {
+          flows.splice(randInt(rng, 0, n - 1), 1);
+          if (!flows.length) delete p.flows;
         } else return null;
         return p;
       }
@@ -526,6 +585,7 @@ const ops: [Op, number][] = [
           const opts = usedColors(p).filter((c) => c !== b.colors[0] && hasFittingGate(p, b.cells, c, b.axis));
           if (!opts.length) return null;
           b.colors = [pick(rng, opts), b.colors[0]];
+          if (b.charge !== undefined) b.charge++; // the peel uses one
         }
       } else {
         const gi = randInt(rng, 0, p.gates.length - 1);
@@ -573,8 +633,8 @@ export function mutate(rng: Rng, p: Puzzle, spec: Spec): Puzzle {
     }
     const q = op(rng, p, spec);
     if (!q) continue;
-    if (q.tints || q.cracks || q.paints || q.posts) normalisePlatesLocks(q);
-    if (staticOk(q) && tintsOk(q) && paintsOk(q)) return q;
+    if (q.tints || q.cracks || q.paints || q.flows || q.posts) normalisePlatesLocks(q);
+    if (staticOk(q) && tintsOk(q) && paintsOk(q) && flowsOk(q) && chargesOk(q)) return q;
   }
   return p;
 }

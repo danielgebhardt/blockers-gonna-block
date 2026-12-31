@@ -11,10 +11,14 @@
  *  - closing gate           -> never closes
  *  - tinted floor patch     -> plain floor (4-connected cells of one colour)
  *  - cracked floor patch    -> solid floor (4-connected cracks)
+ *  - battery                -> removed (the block can move as often as it likes)
  *  - paint pot              -> plain floor (4-connected cells of one colour)
  *  - post                   -> plain floor (4-connected posts of one phase)
  *  - post swapping          -> every post stays as it starts (up = wall, down =
  *                              floor), so the swap itself has to matter
+ *  - arrow floor patch      -> plain floor, and (separately) wall: an arrow that
+ *                              plays like either isn't earning its place
+ *                              (4-connected cells pointing the same way)
  *  - layered block          -> replaced by a plain block of its core colour,
  *                              and (separately) of its shell colour
  *
@@ -29,7 +33,7 @@ import type { Puzzle } from './types';
 
 export interface Obstacle {
   name: string;
-  kind: 'wall' | 'axis' | 'ice' | 'layer' | 'shift' | 'lock' | 'plate' | 'close' | 'tint' | 'crack' | 'paint' | 'post' | 'swap';
+  kind: 'wall' | 'axis' | 'ice' | 'layer' | 'shift' | 'lock' | 'plate' | 'close' | 'tint' | 'crack' | 'paint' | 'flow' | 'charge' | 'post' | 'swap';
   variants: Puzzle[];
 }
 
@@ -67,7 +71,7 @@ export function obstacleComponents(p: Puzzle): { ch: string; cells: [number, num
 }
 
 /** 4-connected groups of cells (indices into `cells`) where `same(a, b)` links neighbours. */
-export function patches<T extends [number, number, ...number[]]>(cells: T[], same: (a: T, b: T) => boolean = () => true): number[][] {
+export function patches<T extends [number, number, ...unknown[]]>(cells: T[], same: (a: T, b: T) => boolean = () => true): number[][] {
   const seen = new Set<number>();
   const out: number[][] = [];
   cells.forEach((_, i) => {
@@ -105,6 +109,11 @@ export function listObstacles(p: Puzzle): Obstacle[] {
       const v = clonePuzzle(p);
       delete v.blocks[i].ice;
       obs.push({ name: `ice#${i}`, kind: 'ice', variants: [v] });
+    }
+    if (b.charge !== undefined) {
+      const v = clonePuzzle(p);
+      delete v.blocks[i].charge;
+      obs.push({ name: `charge#${i}`, kind: 'charge', variants: [v] });
     }
     if (b.colors.length > 1) {
       const core = clonePuzzle(p);
@@ -181,13 +190,30 @@ export function listObstacles(p: Puzzle): Obstacle[] {
       if (phase === 1 && !under.has(`${x},${y}`)) v.grid[y] = v.grid[y].slice(0, x) + '#' + v.grid[y].slice(x + 1);
     obs.push({ name: 'posts-swap', kind: 'swap', variants: [v] });
   }
+  const flows = p.flows ?? [];
+  for (const grp of patches(flows, (a, b) => a[2] === b[2])) {
+    const v = clonePuzzle(p);
+    v.flows = flows.filter((_, j) => !grp.includes(j));
+    if (!v.flows.length) delete v.flows;
+    const wall = clonePuzzle(v);
+    for (const j of grp) {
+      const [x, y] = flows[j];
+      wall.grid[y] = wall.grid[y].slice(0, x) + '#' + wall.grid[y].slice(x + 1);
+    }
+    const [x, y] = flows[grp[0]];
+    obs.push({ name: `flow@${x},${y}`, kind: 'flow', variants: [v, wall] });
+  }
   return obs;
 }
 
 export interface AuditEntry {
   obstacle: string;
   kind: Obstacle['kind'];
-  /** Par of each neutralised variant (null = unsolvable, undefined = gave up). */
+  /**
+   * Par of each neutralised variant (null = unsolvable, undefined = gave up).
+   * An arrow's wall variant only asks whether par still holds: a wall allows
+   * nothing the arrow didn't, so it can only be longer, and that is null too.
+   */
   pars: (number | null | undefined)[];
   matters: boolean;
 }
@@ -195,14 +221,14 @@ export interface AuditEntry {
 export function auditPuzzle(p: Puzzle, par: number, maxNodes = 400_000, stopOnFail = false): AuditEntry[] {
   const out: AuditEntry[] = [];
   for (const o of listObstacles(p)) {
-    const pars = o.variants.map((v) => {
+    const pars = o.variants.map((v, k) => {
       let c;
       try {
         c = compile(v);
       } catch {
         return null;
       }
-      const r = solve(c, undefined, { maxNodes });
+      const r = solve(c, undefined, { maxNodes, ...(o.kind === 'flow' && k === 1 ? { maxLength: par } : {}) });
       if (r.solvable === null) return undefined;
       return r.solvable ? r.moves.length : null;
     });

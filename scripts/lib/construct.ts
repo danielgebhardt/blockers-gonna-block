@@ -301,7 +301,7 @@ export function construct(rng: Rng, spec: Spec, sparse = false): Puzzle {
     if (p.blocks.length < (sparse ? 4 : spec.blocks[0])) continue;
     decorate(rng, p, spec, colors);
     normalisePlatesLocks(p);
-    if (!staticOk(p) || !tintsOk(p) || !paintsOk(p)) continue;
+    if (!staticOk(p) || !tintsOk(p) || !paintsOk(p) || !flowsOk(p) || !chargesOk(p)) continue;
     try {
       compile(p);
     } catch {
@@ -342,6 +342,7 @@ export function decorate(rng: Rng, p: Puzzle, spec: Spec, colors: number[]) {
       if (!staticOk(p)) b.colors = [b.colors[1]];
     }
   }
+  for (const i of take(spec.charged)) p.blocks[i].charge = randomCharge(rng, p.blocks[i]);
   if (spec.locks) {
     const n = randInt(rng, ...spec.locks);
     for (const g of shuffle(rng, p.gates.slice()).slice(0, n)) addLock(rng, p, g);
@@ -374,7 +375,18 @@ export function decorate(rng: Rng, p: Puzzle, spec: Spec, colors: number[]) {
     const n = randInt(rng, ...spec.orphans);
     for (const i of shuffle(rng, p.blocks.map((_, k) => k)).slice(0, n)) orphan(rng, p, i);
   }
+  if (spec.flows) {
+    const n = randInt(rng, ...spec.flows);
+    for (let t = 0; t < 20 && (p.flows?.length ?? 0) < n; t++) addFlow(rng, p, n - (p.flows?.length ?? 0));
+  }
 }
+
+/** A battery that lets the block leave with 0-2 moves to spare (more hardly ever matters). */
+export const randomCharge = (rng: Rng, b: BlockDef) => b.colors.length + randInt(rng, 0, 2);
+
+/** Batteries can pay for every layer, and never share a block with ice (both draw a counter). */
+export const chargesOk = (p: Puzzle) =>
+  p.blocks.every((b) => b.charge === undefined || (b.charge >= b.colors.length && !b.ice));
 
 const key = (x: number, y: number) => `${x},${y}`;
 
@@ -460,7 +472,40 @@ export function paintable(p: Puzzle, x: number, y: number, under = outerAt(p)): 
   if (x < 0 || y < 0 || x >= p.w || y >= p.h || p.grid[y][x] !== '.') return false;
   const at = ([a, b]: number[]) => a === x && b === y;
   if (p.tints?.some(at) || p.cracks?.some(at) || p.plates?.some(at) || p.paints?.some(at)) return false;
-  return !under.has(key(x, y));
+  return !p.flows?.some(at as never) && !under.has(key(x, y));
+}
+
+/** Free floor for an arrow: the same rule as for a pot (plain floor, no block starting on it). */
+export const flowable = paintable;
+
+/** Lay an arrow (1..min(2, room) cells in a row, pointing the same way) on free floor. */
+export function addFlow(rng: Rng, p: Puzzle, room = 2): boolean {
+  const under = outerAt(p);
+  for (let t = 0; t < 30; t++) {
+    let x = randInt(rng, 0, p.w - 1);
+    let y = randInt(rng, 0, p.h - 1);
+    if (!flowable(p, x, y, under)) continue;
+    const dir = pick(rng, ['N', 'E', 'S', 'W'] as Side[]);
+    const flows: [number, number, Side][] = [...(p.flows ?? []), [x, y, dir]];
+    p.flows = flows;
+    const len = randInt(rng, 1, Math.max(1, Math.min(2, room)));
+    const [dx, dy] = rng() < 0.5 ? [1, 0] : [0, 1];
+    for (let k = 1; k < len; k++) {
+      x += dx;
+      y += dy;
+      if (!flowable(p, x, y, under)) break;
+      flows.push([x, y, dir]);
+    }
+    return true;
+  }
+  return false;
+}
+
+/** No block starts on an arrow. */
+export function flowsOk(p: Puzzle): boolean {
+  if (!p.flows?.length) return true;
+  const under = outerAt(p);
+  return p.flows.every(([x, y]) => !under.has(key(x, y)));
 }
 
 /**
@@ -646,6 +691,16 @@ export function normalisePlatesLocks(p: Puzzle): Puzzle {
       return true;
     });
     if (!p.posts.length) delete p.posts;
+  }
+  if (p.flows) {
+    const bad = new Set([...(p.tints ?? []), ...(p.plates ?? []), ...(p.cracks ?? []), ...(p.paints ?? [])].map(([x, y]) => key(x, y)));
+    p.flows = p.flows.filter(([x, y]) => {
+      const k = key(x, y);
+      if (bad.has(k) || p.grid[y]?.[x] !== '.') return false;
+      bad.add(k);
+      return true;
+    });
+    if (!p.flows.length) delete p.flows;
   }
   return p;
 }

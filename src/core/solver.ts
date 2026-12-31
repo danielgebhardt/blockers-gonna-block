@@ -24,11 +24,18 @@
  *     Peels are never forced: the core stays behind and may get in the way.
  *     Cracked floor keeps it safe: the cells a leaving block rests on collapse
  *     whenever it moves off them, now or later, and were unusable until then.
- *     Tinted floor is static, so it does too.
+ *     Tinted and arrow floor are static, so they do too. Batteries are per block,
+ *     and a block that leaves now uses no more charge than one that leaves later.
  *  2. A block that was just repositioned is not moved again: whatever it could
  *     reach next it could have reached in the previous drag (nothing else
  *     moved), so the pair of moves is never shorter than one. Unless that
  *     drag repainted it: its colour (and so where it may go and leave) changed.
+ *
+ *  3. Of two positions that differ only in battery charge, one reached in no
+ *     more moves and with no less charge anywhere is at least as good, so the
+ *     other is dropped.
+ *  4. A block with a battery needs a charge for every layer it still has, so a
+ *     move that would leave it with fewer is never made (it could not leave).
  *
  * Before searching, a static check proves some levels unsolvable at once: a
  * block with a layer whose colour (or, with paint pots, any pot's colour) no
@@ -38,8 +45,9 @@
  *
  * States are hashed with 64-bit Zobrist keys into an open-addressing table;
  * each collapsed crack adds its own key. A block's code is its anchor, layer
- * and (with paint pots) paint: ((anchor * 4 + layer) * P + paint + 1) + 1,
- * with P = 11 (paint -1..9) or 1 without pots, 0 once it has left.
+ * and (with paint pots) paint and (with batteries) moves used:
+ * (((anchor * 4 + layer) * P + paint + 1) * Q + used) + 1, with P = 11
+ * (paint -1..9) or 1 without pots and Q = largest charge + 1, 0 once it has left.
  * Identical blocks share Zobrist tables and the per-block keys are summed, so
  * swapping two identical blocks gives the same key (symmetry reduction).
  */
@@ -49,6 +57,7 @@ import {
   type State,
   applyMove,
   canMove,
+  chargeLeft,
   crumbleAfter,
   exitFrom,
   fillOccupancy,
@@ -67,6 +76,13 @@ export interface SolveOptions {
   maxNodes?: number;
   /** Disable the forced-exit pruning (used by tests to cross-check). */
   noPrune?: boolean;
+  /**
+   * Block with a battery whose last drag can still be carried on (see
+   * Session.play): moving it first costs no charge.
+   */
+  free?: number;
+  /** Only look for solutions of at most this many moves: `solvable: false` then means "none that short". */
+  maxLength?: number;
 }
 
 export interface SolveResult {
@@ -94,7 +110,8 @@ function zobrist(c: Compiled): Zobrist {
   const rng = mulberry32(0x5eed);
   const r32 = () => (rng() * 4294967296) | 0;
   const groups = Math.max(...Array.from(c.group)) + 1;
-  const codes = c.size * 4 * (c.hasPaints ? 11 : 1) + 1;
+  const codes = c.size * 4 * (c.hasPaints ? 11 : 1) * (c.maxCharge + 1) + 1;
+  if (codes > 32767) throw new Error('state codes overflow');
   z = { hi: [], lo: [], chi: new Int32Array(0), clo: new Int32Array(0) };
   for (let g = 0; g < groups; g++) {
     const hi = new Int32Array(codes);
@@ -177,6 +194,8 @@ class Pool {
   lo: Int32Array;
   flags: Uint8Array;
   crum: Int32Array;
+  /** With batteries: next node whose position is the same but for the charge used. */
+  next: Int32Array;
   constructor(B: number) {
     this.B = B;
     this.codes = new Int16Array(this.cap * B);
@@ -187,6 +206,7 @@ class Pool {
     this.lo = new Int32Array(this.cap);
     this.flags = new Uint8Array(this.cap);
     this.crum = new Int32Array(this.cap);
+    this.next = new Int32Array(this.cap);
   }
   alloc(): number {
     if (this.n === this.cap) {
@@ -204,6 +224,7 @@ class Pool {
       this.lo = grow(this.lo);
       this.flags = grow(this.flags);
       this.crum = grow(this.crum);
+      this.next = grow(this.next);
     }
     return this.n++;
   }
@@ -211,18 +232,21 @@ class Pool {
 
 const F_REFINED = 1;
 const F_PEEL = 2; // last move was a peel
+const F_WORSE = 8; // dropped: the same position is reachable with more charge left, no later
 const F_PAINT = 4; // last move repainted the block it moved
 
 const packMove = (m: IMove) => m.b | (m.a << 5) | ((m.g + 1) << 20);
 const unpackMove = (v: number): IMove => ({ b: v & 31, a: (v >> 5) & 0x7fff, g: (v >> 20) - 1 });
 
-/** Block code (see the header): 0 = gone. P = 11 with paint pots, else 1. */
-const encode = (pos: number, layer: number, paint: number, P: number) => (pos < 0 ? 0 : (pos * 4 + layer) * P + paint + 2);
-const codeLayer = (v: number, P: number) => (((v - 1) / P) | 0) & 3;
-const codePos = (v: number, P: number) => (((v - 1) / P) | 0) >> 2;
-const codePaint = (v: number, P: number) => ((v - 1) % P) - 1;
+/** Block code (see the header): 0 = gone. P = 11 with paint pots, else 1; Q = largest charge + 1. */
+const encode = (pos: number, layer: number, paint: number, used: number, P: number, Q: number) =>
+  pos < 0 ? 0 : ((pos * 4 + layer) * P + paint + 1) * Q + used + 1;
+const codeLayer = (v: number, P: number, Q: number) => (((v - 1) / (P * Q)) | 0) & 3;
+const codePos = (v: number, P: number, Q: number) => (((v - 1) / (P * Q)) | 0) >> 2;
+const codePaint = (v: number, P: number, Q: number) => ((((v - 1) / Q) | 0) % P) - 1;
+const codeUsed = (v: number, Q: number) => (v - 1) % Q;
 
-function stateFromCodes(codes: Int16Array, off: number, B: number, s: State, crumbled: number, P: number) {
+function stateFromCodes(codes: Int16Array, off: number, B: number, s: State, crumbled: number, P: number, Q: number) {
   s.crumbled = crumbled;
   let exits = 0;
   for (let i = 0; i < B; i++) {
@@ -231,11 +255,13 @@ function stateFromCodes(codes: Int16Array, off: number, B: number, s: State, cru
       s.pos[i] = -1;
       s.layer[i] = 0;
       s.paint[i] = -1;
+      s.used[i] = 0;
       exits++;
     } else {
-      s.pos[i] = codePos(v, P);
-      s.layer[i] = codeLayer(v, P);
-      s.paint[i] = codePaint(v, P);
+      s.pos[i] = codePos(v, P, Q);
+      s.layer[i] = codeLayer(v, P, Q);
+      s.paint[i] = codePaint(v, P, Q);
+      s.used[i] = codeUsed(v, Q);
     }
   }
   s.exits = exits;
@@ -266,9 +292,22 @@ export function colorsCanLeave(c: Compiled, s: State): boolean {
   return true;
 }
 
+/** Has block i too little charge left for the layers it still has (`extra` = charge it may yet get back)? */
+const drained = (c: Compiled, s: State, i: number, extra = 0) =>
+  s.pos[i] >= 0 && chargeLeft(c, s, i) + extra < c.blocks[i].colors.length - s.layer[i];
+
 export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): SolveResult {
   const maxNodes = opts.maxNodes ?? 2_000_000;
+  const maxLength = opts.maxLength ?? Infinity;
   if (!colorsCanLeave(c, from ?? initialState(c))) return { solvable: false, moves: [], imoves: [], nodes: 0 };
+  const free = opts.free ?? -1;
+  // a flat battery is stuck for good, unless its block's last drag is carried on right away
+  let rescue = false;
+  for (let i = 0; i < c.blocks.length; i++) {
+    if (!drained(c, from ?? initialState(c), i)) continue;
+    if (i !== free || drained(c, from!, i, 1)) return { solvable: false, moves: [], imoves: [], nodes: 0 };
+    rescue = true;
+  }
   const prune = !opts.noPrune && !c.nonMonotone;
   const B = c.blocks.length;
   if (B > 31) throw new Error('too many blocks');
@@ -285,12 +324,13 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     return h;
   };
   const P = c.hasPaints ? 11 : 1;
-  const codeOf = (s: State, i: number) => encode(s.pos[i], s.layer[i], s.paint[i], P);
+  const Q = c.maxCharge + 1;
+  const codeOf = (s: State, i: number) => encode(s.pos[i], s.layer[i], s.paint[i], s.used[i], P, Q);
   const layersTotal = (codes: Int16Array, off: number) => {
     let n = 0;
     for (let i = 0; i < B; i++) {
       const v = codes[off + i];
-      if (v) n += c.blocks[i].colors.length - codeLayer(v, P);
+      if (v) n += c.blocks[i].colors.length - codeLayer(v, P, Q);
     }
     return n;
   };
@@ -303,12 +343,54 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     for (let i = 0; i < B; i++) {
       const v = codes[off + i];
       if (!v) continue;
-      const pt = codePaint(v, P);
-      if (!gateCols.has(pt >= 0 ? pt : c.blocks[i].colors[codeLayer(v, P)])) n++;
+      const pt = codePaint(v, P, Q);
+      if (!gateCols.has(pt >= 0 ? pt : c.blocks[i].colors[codeLayer(v, P, Q)])) n++;
     }
     return n;
   };
   const hOf = (codes: Int16Array, off: number) => layersTotal(codes, off) + unmatched(codes, off);
+
+  /** With batteries: hash of a position without the charge used -> first of its nodes. */
+  const twins = c.maxCharge ? new Table() : null;
+  /**
+   * Is a new node (its codes at `off`) no better than one already found for the
+   * same position? If not, drop the ones it beats and add it to the list.
+   */
+  const outclassed = (n: number, g: number): boolean => {
+    const codes = pool.codes;
+    const off = n * B;
+    let hi = crumbKey(pool.crum[n], z.chi);
+    let lo = crumbKey(pool.crum[n], z.clo);
+    for (let i = 0; i < B; i++) {
+      const v = codes[off + i];
+      if (!v) continue;
+      const v0 = v - codeUsed(v, Q);
+      hi = (hi + z.hi[grp[i]][v0]) | 0;
+      lo = (lo + z.lo[grp[i]][v0]) | 0;
+    }
+    const first = twins!.get(hi, lo);
+    for (let m = first; m !== -1; m = pool.next[m]) {
+      if (pool.flags[m] & F_WORSE) continue;
+      let less = false;
+      let more = false;
+      let same = true;
+      for (let i = 0; i < B && same; i++) {
+        const a = codes[m * B + i];
+        const b = codes[off + i];
+        if (a === b) continue;
+        // identical blocks may have swapped places: then don't compare
+        if (!a || !b || a - codeUsed(a, Q) !== b - codeUsed(b, Q)) same = false;
+        else if (a < b) less = true;
+        else more = true;
+      }
+      if (!same) continue;
+      if (!more && pool.g[m] <= g) return true;
+      if (!less && pool.g[m] >= g) pool.flags[m] |= F_WORSE;
+    }
+    pool.next[n] = first;
+    twins!.set(hi, lo, n);
+    return false;
+  };
 
   // root
   const r = pool.alloc();
@@ -333,7 +415,7 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
   if (h0 === 0) return { solvable: true, moves: [], imoves: [], nodes: 0 };
   (buckets[h0] ??= []).push(r);
 
-  const s: State = { pos: new Int16Array(B), layer: new Uint8Array(B), exits: 0, crumbled: 0, paint: new Int8Array(B).fill(-1) };
+  const s: State = { pos: new Int16Array(B), layer: new Uint8Array(B), exits: 0, crumbled: 0, paint: new Int8Array(B).fill(-1), used: new Uint8Array(B) };
   const reach: (Int16Array | null)[] = new Array(B).fill(null);
   const exitAt: Int16Array[] = new Array(B);
   let nodes = 0;
@@ -344,23 +426,27 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     const off = parent * B;
     const b = m.b;
     const old = pool.codes[off + b];
-    const layer = codeLayer(old, P);
+    const layer = codeLayer(old, P, Q);
+    const blk = c.blocks[b];
+    const used = blk.charge < 0 ? 0 : codeUsed(old, Q) + (parent === r && b === free ? 0 : 1);
+    // out of charge before its last layer is off: a dead end
+    if (m.g < 0 && blk.charge >= 0 && blk.charge - used < blk.colors.length - layer) return -1;
     let nv: number;
     let painted = false;
     if (m.g < 0) {
-      const pt = codePaint(old, P);
+      const pt = codePaint(old, P, Q);
       const np = c.hasPaints ? paintAfter(c, b, m.a, layer, pt) : -1;
       painted = np !== pt;
-      nv = encode(m.a, layer, np, P);
+      nv = encode(m.a, layer, np, used, P, Q);
     } else if (last) nv = 0;
-    else nv = encode(m.a, layer + 1, c.hasPaints ? paintAfter(c, b, m.a, layer + 1, -1) : -1, P); // peel
+    else nv = encode(m.a, layer + 1, c.hasPaints ? paintAfter(c, b, m.a, layer + 1, -1) : -1, used, P, Q); // peel
     const gb = grp[b];
     let hi = (pool.hi[parent] - z.hi[gb][old] + z.hi[gb][nv]) | 0;
     let lo = (pool.lo[parent] - z.lo[gb][old] + z.lo[gb][nv]) | 0;
     const pm = pool.crum[parent];
     let cm = pm;
     if (c.hasCracks) {
-      cm = crumbleAfter(c, b, codePos(old, P), nv === 0 ? -1 : m.a, pm);
+      cm = crumbleAfter(c, b, codePos(old, P, Q), nv === 0 ? -1 : m.a, pm);
       if (cm !== pm) {
         hi = (hi + crumbKey(cm & ~pm, z.chi)) | 0;
         lo = (lo + crumbKey(cm & ~pm, z.clo)) | 0;
@@ -380,6 +466,10 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     pool.lo[n] = lo;
     pool.flags[n] = (peel ? F_PEEL : 0) | (painted ? F_PAINT : 0);
     pool.crum[n] = cm;
+    if (twins && outclassed(n, g)) {
+      pool.n--;
+      return -1;
+    }
     table.set(hi, lo, n);
     const h = hOf(codes, n * B);
     if (h === 0) return n; // goal
@@ -397,11 +487,14 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
 
   while (true) {
     while (f < buckets.length && !(buckets[f] && buckets[f].length)) f++;
-    if (f >= buckets.length) return { solvable: false, moves: [], imoves: [], nodes };
+    // f is a lower bound on every solution still to be found
+    if (f >= buckets.length || f > maxLength) return { solvable: false, moves: [], imoves: [], nodes };
     const n = buckets[f].pop()!;
     const key = table.get(pool.hi[n], pool.lo[n]);
-    if (key !== n) continue; // superseded by a cheaper path
-    stateFromCodes(pool.codes, n * B, B, s, pool.crum[n], P);
+    if (key !== n || pool.flags[n] & F_WORSE) continue; // superseded by a cheaper path, or by more charge
+    stateFromCodes(pool.codes, n * B, B, s, pool.crum[n], P, Q);
+    // carrying on the last drag is only possible first, so an exit must not be forced ahead of it
+    const atRoot = n === r && free >= 0;
     fillOccupancy(c, s);
 
     // which block may not move (just repositioned, and not repainted by it)
@@ -413,7 +506,9 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
     let forced: IMove | null = null;
     for (let i = 0; i < B; i++) {
       reach[i] = null;
-      if (i === skip || !canMove(c, s, i)) continue;
+      if (i === skip) continue;
+      if (atRoot && rescue && i !== free) continue; // the drained block must move now
+      if (!canMove(c, s, i) && !(atRoot && i === free && c.blocks[i].ice <= s.exits)) continue;
       const rr = reachable(c, s, i);
       reach[i] = rr;
       const ex = new Int16Array(rr.length);
@@ -423,7 +518,7 @@ export function solve(c: Compiled, from?: State, opts: SolveOptions = {}): Solve
         ex[k] = g;
         if (g >= 0) {
           anyExit = true;
-          if (final && prune && !forced) forced = { b: i, a: rr[k], g };
+          if (final && prune && !atRoot && !forced) forced = { b: i, a: rr[k], g };
         }
       }
       exitAt[i] = ex;
@@ -475,7 +570,7 @@ export function optimalFirstMoves(c: Compiled, s: State, par: number, maxNodes =
   const seen = new Set<string>();
   for (const m of legalMoves(c, s)) {
     const t = applyMove(c, s, m);
-    const key = Array.from(t.pos).join() + '|' + Array.from(t.layer).join() + '|' + t.crumbled + '|' + Array.from(t.paint).join();
+    const key = Array.from(t.pos).join() + '|' + Array.from(t.layer).join() + '|' + t.crumbled + '|' + Array.from(t.paint).join() + '|' + Array.from(t.used).join();
     if (seen.has(key)) continue;
     seen.add(key);
     const r = solve(c, t, { maxNodes });

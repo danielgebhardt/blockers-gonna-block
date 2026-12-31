@@ -114,8 +114,8 @@ const TIPS: Record<string, string> = {
   tint: 'Tinted floor only lets blocks of its own colour onto it. Every other block has to go round, but a block of that colour can park there out of the way.',
   crack: 'Cracked floor holds a block that stops on it, but once that block moves off (or leaves the box from there) the floor gives way and leaves a hole for good. Sliding straight across without stopping is safe.',
   paint: 'A block that stops on a paint pot takes the pot’s colour and keeps it until it’s repainted. Sliding over a pot without stopping does nothing. Use pots to send a block out through a gate of another colour. Stopping on a pot ends your move.',
-  flow: 'Arrow tiles only let a block onto them in the direction they point. Once it’s there it can leave any way it likes. Check there’s a way back before you go.',
-  charge: 'A battery shows how many moves a block has left. Every move uses one, and so does leaving the box. At zero the block is stuck, so save a move to get it out. Dragging the same block again still counts as one move.',
+  flow: 'A block can only slide onto an arrow tile the way it points, but can leave it any way. Check there’s a way back before you go.',
+  charge: 'A battery shows how many moves a block has left. Every move uses one, and so does leaving the box. At zero the block is stuck, so save one to get it out. Dragging the same block again is still one move.',
   posts: 'Posts swap between up and down every time a block leaves the box. Blocks can’t move onto a raised post. A post under a block stays down until the block moves off.',
   close: 'Closing gates shut for good once enough blocks have left the box, through any gate. The ticks show how many more can leave before it shuts. Get the right blocks out before the doors close.',
 };
@@ -342,7 +342,7 @@ export const SLOTS: Slot[] = SETS.flatMap((setDef, si) => {
     const keyAt =
       pos <= 5 && si < FIRST.length ? (['early', 'any', 'late', 'any', 'late'] as const)[pos - 1] : KEYS[(pos + set) % 3];
     const heavy =
-      set >= 5 || !!body.layered || !!body.shifting || !!body.plates || !!body.closing || !!body.tints || !!body.cracks || !!body.paints;
+      set >= 5 || !!body.layered || !!body.shifting || !!body.plates || !!body.closing || !!body.tints || !!body.cracks || !!body.paints || !!body.flows;
     return {
       id,
       index,
